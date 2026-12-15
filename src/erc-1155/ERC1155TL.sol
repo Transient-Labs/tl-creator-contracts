@@ -177,7 +177,7 @@ contract ERC1155TL is
         external
         onlyRoleOrOwner(ADMIN_ROLE)
     {
-        _createToken(newUri, addresses, amounts);
+        _createToken(newUri, addresses, amounts, false, address(0), 0);
     }
 
     /// @inheritdoc IERC1155TL
@@ -188,8 +188,7 @@ contract ERC1155TL is
         address royaltyAddress,
         uint256 royaltyPercent
     ) external onlyRoleOrOwner(ADMIN_ROLE) {
-        uint256 tokenId = _createToken(newUri, addresses, amounts);
-        _overrideTokenRoyaltyInfo(tokenId, royaltyAddress, royaltyPercent);
+        _createToken(newUri, addresses, amounts, true, royaltyAddress, royaltyPercent);
     }
 
     /// @inheritdoc IERC1155TL
@@ -200,7 +199,7 @@ contract ERC1155TL is
         if (newUris.length == 0) revert EmptyTokenURI();
         if (newUris.length != addresses.length || addresses.length != amounts.length) revert ArrayLengthMismatch();
         for (uint256 i = 0; i < newUris.length; i++) {
-            _createToken(newUris[i], addresses[i], amounts[i]);
+            _createToken(newUris[i], addresses[i], amounts[i], false, address(0), 0);
         }
     }
 
@@ -218,8 +217,7 @@ contract ERC1155TL is
                 || amounts.length != royaltyAddresses.length || royaltyAddresses.length != royaltyPercents.length
         ) revert ArrayLengthMismatch();
         for (uint256 i = 0; i < newUris.length; i++) {
-            uint256 tokenId = _createToken(newUris[i], addresses[i], amounts[i]);
-            _overrideTokenRoyaltyInfo(tokenId, royaltyAddresses[i], royaltyPercents[i]);
+            _createToken(newUris[i], addresses[i], amounts[i], true, royaltyAddresses[i], royaltyPercents[i]);
         }
     }
 
@@ -458,26 +456,36 @@ contract ERC1155TL is
     }
 
     /// @notice Private helper function to create a new token
+    /// @dev Any royalty override is stored BEFORE minting so that an ERC-1155 receiver hook
+    ///      can't move the token while it still has the default royalty (#73)
     /// @param newUri The uri for the token to create
     /// @param addresses The addresses to mint the new token to
     /// @param amounts The amount of the new token to mint to each address
-    /// @return uint256 Token id created
-    function _createToken(string memory newUri, address[] memory addresses, uint256[] memory amounts)
-        private
-        returns (uint256)
-    {
+    /// @param overrideRoyalty Whether to set a token royalty override
+    /// @param royaltyAddress The royalty override recipient (ignored if overrideRoyalty is false)
+    /// @param royaltyPercent The royalty override percentage (ignored if overrideRoyalty is false)
+    /// @return tokenId Token id created
+    function _createToken(
+        string memory newUri,
+        address[] memory addresses,
+        uint256[] memory amounts,
+        bool overrideRoyalty,
+        address royaltyAddress,
+        uint256 royaltyPercent
+    ) private returns (uint256 tokenId) {
         if (bytes(newUri).length == 0) revert EmptyTokenURI();
         if (addresses.length == 0) revert MintToZeroAddresses();
         if (addresses.length != amounts.length) revert ArrayLengthMismatch();
         unchecked {
-            _counter++;
+            tokenId = ++_counter;
         }
-        _tokens[_counter] = Token(true, newUri);
+        _tokens[tokenId] = Token(true, newUri);
+        if (overrideRoyalty) {
+            _overrideTokenRoyaltyInfo(tokenId, royaltyAddress, royaltyPercent);
+        }
         for (uint256 i = 0; i < addresses.length; i++) {
-            _mint(addresses[i], _counter, amounts[i], "");
+            _mint(addresses[i], tokenId, amounts[i], "");
         }
-
-        return _counter;
     }
 
     /// @notice Private helper function

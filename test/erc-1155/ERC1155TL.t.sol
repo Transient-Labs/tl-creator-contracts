@@ -6,6 +6,8 @@ import {Strings} from "@openzeppelin-contracts-5.6.1/utils/Strings.sol";
 import {ERC1155TL} from "src/erc-1155/ERC1155TL.sol";
 import {Initializable} from "@openzeppelin-contracts-5.6.1/proxy/utils/Initializable.sol";
 import {OwnableAccessControlUpgradeable} from "src/lib/OwnableAccessControlUpgradeable.sol";
+import {ERC2981TLUpgradeable} from "src/lib/ERC2981TLUpgradeable.sol";
+import {IERC2981} from "@openzeppelin-contracts-5.6.1/interfaces/IERC2981.sol";
 import {MockERC20} from "../utils/MockERC20.sol";
 import {MockERC721} from "../utils/MockERC721.sol";
 import {MockTransferValidator} from "../utils/MockTransferValidator.sol";
@@ -1617,5 +1619,66 @@ contract ERC1155TLTest is Test {
         assertEq(coin.balanceOf(address(tokenContract)), 0);
         assertEq(coin.balanceOf(address(420)), 1000);
         assertEq(nft.ownerOf(1), address(420));
+    }
+
+    /// @notice #73 - royalty override must be stored before the receiver hook runs
+    function test_createToken_royaltyOverride_setBeforeReceiverHook() public {
+        RoyaltyObservingReceiver receiver = new RoyaltyObservingReceiver();
+        address[] memory collectors = new address[](1);
+        collectors[0] = address(receiver);
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 1;
+
+        tokenContract.createToken("uri", collectors, amounts, address(0xBEEF), 500);
+        assertEq(receiver.observedRecipient(), address(0xBEEF));
+        assertEq(receiver.observedAmount(), 500);
+    }
+
+    function test_batchCreateToken_royaltyOverride_setBeforeReceiverHook() public {
+        RoyaltyObservingReceiver receiver = new RoyaltyObservingReceiver();
+        string[] memory uris = new string[](1);
+        uris[0] = "uri";
+        address[][] memory collectors = new address[][](1);
+        collectors[0] = new address[](1);
+        collectors[0][0] = address(receiver);
+        uint256[][] memory amounts = new uint256[][](1);
+        amounts[0] = new uint256[](1);
+        amounts[0][0] = 1;
+        address[] memory royaltyAddresses = new address[](1);
+        royaltyAddresses[0] = address(0xBEEF);
+        uint256[] memory royaltyPercents = new uint256[](1);
+        royaltyPercents[0] = 250;
+
+        tokenContract.batchCreateToken(uris, collectors, amounts, royaltyAddresses, royaltyPercents);
+        assertEq(receiver.observedRecipient(), address(0xBEEF));
+        assertEq(receiver.observedAmount(), 250);
+    }
+
+    function test_createToken_royaltyOverride_zeroAddressStillReverts() public {
+        address[] memory collectors = new address[](1);
+        collectors[0] = address(1);
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 1;
+        vm.expectRevert(ERC2981TLUpgradeable.ZeroAddressError.selector);
+        tokenContract.createToken("uri", collectors, amounts, address(0), 500);
+    }
+}
+
+/// @dev Receiver that records the royalty info visible while its ERC-1155 hook runs
+contract RoyaltyObservingReceiver {
+    address public observedRecipient;
+    uint256 public observedAmount;
+
+    function onERC1155Received(address, address, uint256 id, uint256, bytes calldata) external returns (bytes4) {
+        (observedRecipient, observedAmount) = IERC2981(msg.sender).royaltyInfo(id, 10_000);
+        return this.onERC1155Received.selector;
+    }
+
+    function onERC1155BatchReceived(address, address, uint256[] calldata, uint256[] calldata, bytes calldata)
+        external
+        pure
+        returns (bytes4)
+    {
+        return this.onERC1155BatchReceived.selector;
     }
 }
