@@ -65,11 +65,19 @@ contract ERC721TL is
     bool public storyEnabled;
     bool public supplyLocked;
     IRenderingContract public renderingContract;
+    bool public renderingContractLocked; // packed after renderingContract so existing slot offsets are unchanged
     ITLNftDelegationRegistry public tlNftDelegationRegistry;
     address private _transferValidator;
     mapping(uint256 => bool) private _burned; // flag to see if a token is burned or not - needed for burning batch mints
     mapping(uint256 => string) private _tokenUris; // established token uris
     BatchMint[] private _batchMints; // dynamic array for batch mints
+
+    /////////////////////////////////////////////////////////////////////
+    // Events
+    /////////////////////////////////////////////////////////////////////
+
+    /// @dev Event emitted when the rendering contract is permanently locked
+    event RenderingContractLocked(address indexed sender, address indexed renderingContract);
 
     /////////////////////////////////////////////////////////////////////
     // Custom Errors
@@ -104,6 +112,9 @@ contract ERC721TL is
 
     /// @dev Supply locked from minting more
     error SupplyIsLocked();
+
+    /// @dev Rendering contract is locked and can't be changed
+    error RenderingContractIsLocked();
 
     /////////////////////////////////////////////////////////////////////
     // Constructor
@@ -324,12 +335,23 @@ contract ERC721TL is
     }
 
     /// @inheritdoc IMutableMetadata
+    /// @dev Reverts once the rendering contract has been locked
     function setRenderingContract(address newRenderingContract) external onlyRoleOrOwner(ADMIN_ROLE) {
+        if (renderingContractLocked) revert RenderingContractIsLocked();
         renderingContract = IRenderingContract(newRenderingContract);
         if (_counter > 0) {
             // only emit if tokens are minted
             emit BatchMetadataUpdate(1, _counter);
         }
+    }
+
+    /// @notice Function to permanently lock the rendering contract (including locking it to the zero address)
+    /// @dev Requires owner or admin. This only freezes which rendering contract is used, not the
+    ///      rendering contract's own settings or uris stored in this contract.
+    function lockRenderingContract() external onlyRoleOrOwner(ADMIN_ROLE) {
+        if (renderingContractLocked) revert RenderingContractIsLocked();
+        renderingContractLocked = true;
+        emit RenderingContractLocked(msg.sender, address(renderingContract));
     }
 
     /// @inheritdoc IMutableMetadata

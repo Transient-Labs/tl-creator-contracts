@@ -33,6 +33,7 @@ contract ERC721TLTest is Test {
     event Transfer(address indexed from, address indexed to, uint256 indexed tokenId);
     event MetadataUpdate(uint256 tokenId);
     event BatchMetadataUpdate(uint256 startTokenId, uint256 toTokenId);
+    event RenderingContractLocked(address indexed sender, address indexed renderingContract);
     event CollectionStory(address indexed creatorAddress, string creatorName, string story);
     event CreatorStory(uint256 indexed tokenId, address indexed creatorAddress, string creatorName, string story);
     event Story(uint256 indexed tokenId, address indexed collectorAddress, string collectorName, string story);
@@ -1985,6 +1986,61 @@ contract ERC721TLTest is Test {
         assertEq(tokenContract.tokenURI(4), "newUri4");
         assertEq(tokenContract.tokenURI(5), "newUri5");
         assertEq(tokenContract.tokenURI(6), "newUri6");
+    }
+
+    /// @notice #72 - lock rendering contract
+    function test_lockRenderingContract() public {
+        tokenContract.mint(address(this), "uri");
+        address renderer = address(new MockRenderingContract());
+        tokenContract.setRenderingContract(renderer);
+        assertFalse(tokenContract.renderingContractLocked());
+
+        vm.expectEmit(true, true, true, true);
+        emit RenderingContractLocked(address(this), renderer);
+        tokenContract.lockRenderingContract();
+        assertTrue(tokenContract.renderingContractLocked());
+
+        vm.expectRevert(ERC721TL.RenderingContractIsLocked.selector);
+        tokenContract.setRenderingContract(address(0));
+        vm.expectRevert(ERC721TL.RenderingContractIsLocked.selector);
+        tokenContract.lockRenderingContract();
+        assertEq(address(tokenContract.renderingContract()), renderer);
+        assertEq(tokenContract.tokenURI(1), "renderingContract/1");
+
+        // token uris stored on this contract can still be updated (they just aren't used while a renderer is set)
+        tokenContract.updateTokenUri(1, "newUri");
+    }
+
+    function test_lockRenderingContract_zeroAddress() public {
+        tokenContract.mint(address(this), "uri");
+        tokenContract.lockRenderingContract();
+        vm.expectRevert(ERC721TL.RenderingContractIsLocked.selector);
+        tokenContract.setRenderingContract(address(1));
+        assertEq(tokenContract.tokenURI(1), "uri");
+    }
+
+    function test_lockRenderingContract_accessControl(address user) public {
+        vm.assume(user != address(this));
+        address[] memory users = new address[](1);
+        users[0] = user;
+        bytes memory err =
+            abi.encodeWithSelector(OwnableAccessControlUpgradeable.NotRoleOrOwner.selector, tokenContract.ADMIN_ROLE());
+
+        // random user + mint contract can't lock
+        vm.prank(user);
+        vm.expectRevert(err);
+        tokenContract.lockRenderingContract();
+        tokenContract.setRole(tokenContract.APPROVED_MINT_CONTRACT(), users, true);
+        vm.prank(user);
+        vm.expectRevert(err);
+        tokenContract.lockRenderingContract();
+        tokenContract.setRole(tokenContract.APPROVED_MINT_CONTRACT(), users, false);
+
+        // admin can lock
+        tokenContract.setRole(tokenContract.ADMIN_ROLE(), users, true);
+        vm.prank(user);
+        tokenContract.lockRenderingContract();
+        assertTrue(tokenContract.renderingContractLocked());
     }
 
     function test_emitMetadataUpdateEvents_renderingContractOnly() public {
