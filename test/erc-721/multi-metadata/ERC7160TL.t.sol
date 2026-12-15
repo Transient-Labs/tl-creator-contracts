@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import "forge-std-1.14.0/Test.sol";
 import {Strings} from "@openzeppelin-contracts-5.6.1/utils/Strings.sol";
 import {ERC7160TL} from "src/erc-721/multi-metadata/ERC7160TL.sol";
+import {ERC7160TLBase} from "src/erc-721/multi-metadata/ERC7160TLBase.sol";
 import {IERC721TL} from "src/erc-721/IERC721TL.sol";
 import {IERC721Errors} from "@openzeppelin-contracts-5.6.1/interfaces/draft-IERC6093.sol";
 import {Initializable} from "@openzeppelin-contracts-5.6.1/proxy/utils/Initializable.sol";
@@ -262,7 +263,7 @@ contract ERC7160TLTest is Test {
         tokenContract.setTransferValidator(address(0));
 
         // expect revert trying to enforce again
-        vm.expectRevert(ERC7160TL.TransferValidatorDisabled.selector);
+        vm.expectRevert(ERC7160TLBase.TransferValidatorDisabled.selector);
         tokenContract.setTransferValidator(address(mockTransferValidator));
     }
 
@@ -338,10 +339,10 @@ contract ERC7160TLTest is Test {
     // - safe transfer to another address ✅
     // - token uri ✅
     function test_mint_customErrors() public {
-        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        vm.expectRevert(ERC7160TLBase.EmptyTokenURI.selector);
         tokenContract.mint(address(this), "");
 
-        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        vm.expectRevert(ERC7160TLBase.EmptyTokenURI.selector);
         tokenContract.mint(address(this), "", address(1), 10);
     }
 
@@ -439,7 +440,7 @@ contract ERC7160TLTest is Test {
         // ensure ownership throws for non-existent token
         vm.expectRevert(abi.encodeWithSelector(IERC721Errors.ERC721NonexistentToken.selector, tokenId + 1));
         tokenContract.ownerOf(tokenId + 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 1);
     }
 
@@ -474,7 +475,7 @@ contract ERC7160TLTest is Test {
         // ensure ownership throws for non-existent token
         vm.expectRevert(abi.encodeWithSelector(IERC721Errors.ERC721NonexistentToken.selector, tokenId + 1));
         tokenContract.ownerOf(tokenId + 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 1);
     }
 
@@ -519,13 +520,13 @@ contract ERC7160TLTest is Test {
     // - safe transfer to another address ✅
     // - token uris ✅
     function test_batchMint_customErrors() public {
-        vm.expectRevert(ERC7160TL.MintToZeroAddress.selector);
+        vm.expectRevert(ERC7160TLBase.MintToZeroAddress.selector);
         tokenContract.batchMint(address(0), 2, "uri");
 
-        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        vm.expectRevert(ERC7160TLBase.EmptyTokenURI.selector);
         tokenContract.batchMint(address(this), 2, "");
 
-        vm.expectRevert(ERC7160TL.BatchSizeTooSmall.selector);
+        vm.expectRevert(ERC7160TLBase.BatchSizeTooSmall.selector);
         tokenContract.batchMint(address(this), 1, "baseUri");
     }
 
@@ -610,7 +611,7 @@ contract ERC7160TLTest is Test {
         // ensure ownership throws for non-existent token
         vm.expectRevert(abi.encodeWithSelector(IERC721Errors.ERC721NonexistentToken.selector, numTokens + 1));
         tokenContract.ownerOf(numTokens + 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(numTokens + 1);
 
         // test mint after metadata
@@ -679,10 +680,10 @@ contract ERC7160TLTest is Test {
     function test_airdrop_customErrors() public {
         address[] memory addresses = new address[](1);
         addresses[0] = address(1);
-        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        vm.expectRevert(ERC7160TLBase.EmptyTokenURI.selector);
         tokenContract.airdrop(addresses, "");
 
-        vm.expectRevert(ERC7160TL.AirdropTooFewAddresses.selector);
+        vm.expectRevert(ERC7160TLBase.AirdropTooFewAddresses.selector);
         tokenContract.airdrop(addresses, "baseUri");
     }
 
@@ -770,7 +771,7 @@ contract ERC7160TLTest is Test {
         // ensure ownership throws for non-existent token
         vm.expectRevert(abi.encodeWithSelector(IERC721Errors.ERC721NonexistentToken.selector, numAddresses + 1));
         tokenContract.ownerOf(numAddresses + 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(numAddresses + 1);
 
         // test mint after metadata
@@ -831,7 +832,7 @@ contract ERC7160TLTest is Test {
         address[] memory minters = new address[](1);
         minters[0] = address(this);
         tokenContract.setRole(tokenContract.APPROVED_MINT_CONTRACT(), minters, true);
-        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        vm.expectRevert(ERC7160TLBase.EmptyTokenURI.selector);
         tokenContract.externalMint(address(this), "");
     }
 
@@ -923,7 +924,7 @@ contract ERC7160TLTest is Test {
         // ensure ownership throws for non-existent token
         vm.expectRevert(abi.encodeWithSelector(IERC721Errors.ERC721NonexistentToken.selector, numTokens + 1));
         tokenContract.ownerOf(numTokens + 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(numTokens + 1);
     }
 
@@ -1071,7 +1072,7 @@ contract ERC7160TLTest is Test {
         // ensure ownership throws for non-existent token
         vm.expectRevert(abi.encodeWithSelector(IERC721Errors.ERC721NonexistentToken.selector, id + 1));
         tokenContract.ownerOf(id + 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(id + 1);
     }
 
@@ -1117,22 +1118,22 @@ contract ERC7160TLTest is Test {
         tokenContract.lockSupply();
         assertTrue(tokenContract.supplyLocked());
 
-        vm.expectRevert(ERC7160TL.SupplyIsLocked.selector);
+        vm.expectRevert(ERC7160TLBase.SupplyIsLocked.selector);
         tokenContract.lockSupply();
 
-        vm.expectRevert(ERC7160TL.SupplyIsLocked.selector);
+        vm.expectRevert(ERC7160TLBase.SupplyIsLocked.selector);
         tokenContract.mint(address(this), "uri");
 
-        vm.expectRevert(ERC7160TL.SupplyIsLocked.selector);
+        vm.expectRevert(ERC7160TLBase.SupplyIsLocked.selector);
         tokenContract.mint(address(this), "uri", address(4), 500);
 
-        vm.expectRevert(ERC7160TL.SupplyIsLocked.selector);
+        vm.expectRevert(ERC7160TLBase.SupplyIsLocked.selector);
         tokenContract.batchMint(address(this), 2, "baseUri");
 
-        vm.expectRevert(ERC7160TL.SupplyIsLocked.selector);
+        vm.expectRevert(ERC7160TLBase.SupplyIsLocked.selector);
         tokenContract.airdrop(recipients, "baseUri");
 
-        vm.expectRevert(ERC7160TL.SupplyIsLocked.selector);
+        vm.expectRevert(ERC7160TLBase.SupplyIsLocked.selector);
         vm.prank(address(1));
         tokenContract.externalMint(address(this), "uri");
     }
@@ -1192,7 +1193,7 @@ contract ERC7160TLTest is Test {
 
         // verify hacker can't burn
         vm.startPrank(hacker, hacker);
-        vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
         tokenContract.burn(tokenId);
         vm.stopPrank();
 
@@ -1201,7 +1202,7 @@ contract ERC7160TLTest is Test {
         addys[0] = hacker;
         tokenContract.setRole(tokenContract.ADMIN_ROLE(), addys, true);
         vm.startPrank(hacker, hacker);
-        vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
         tokenContract.burn(tokenId);
         vm.stopPrank();
         tokenContract.setRole(tokenContract.ADMIN_ROLE(), addys, false);
@@ -1209,13 +1210,13 @@ contract ERC7160TLTest is Test {
         // verify hacker with minter access can't burn
         tokenContract.setRole(tokenContract.APPROVED_MINT_CONTRACT(), addys, true);
         vm.startPrank(hacker, hacker);
-        vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
         tokenContract.burn(tokenId);
         vm.stopPrank();
         tokenContract.setRole(tokenContract.APPROVED_MINT_CONTRACT(), addys, false);
 
         // veirfy owner can't burn
-        vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
         tokenContract.burn(tokenId);
 
         uint256 expectedSupply = tokenContract.totalSupply();
@@ -1230,7 +1231,7 @@ contract ERC7160TLTest is Test {
         assertEq(tokenContract.totalSupply(), expectedSupply);
 
         // ensure
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId);
@@ -1270,14 +1271,14 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 2);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId);
 
         // verify operator can't burn
         vm.startPrank(operator, operator);
-        vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
         tokenContract.burn(tokenId + 1);
         vm.stopPrank();
 
@@ -1295,7 +1296,7 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 1);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId + 1);
@@ -1314,7 +1315,7 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 0);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 2);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId + 2);
@@ -1341,7 +1342,7 @@ contract ERC7160TLTest is Test {
             expectedSupply--;
             assertEq(tokenContract.totalSupply(), expectedSupply);
             assertEq(tokenContract.balanceOf(collector), batchSize - i);
-            vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+            vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
             tokenContract.tokenURI(i);
             vm.expectRevert();
             tokenContract.ownerOf(i);
@@ -1354,7 +1355,7 @@ contract ERC7160TLTest is Test {
         // verify that operator can't burn
         for (uint256 i = batchSize + 1; i <= 2 * batchSize; i++) {
             vm.startPrank(operator, operator);
-            vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+            vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
             tokenContract.burn(i);
             vm.stopPrank();
         }
@@ -1372,7 +1373,7 @@ contract ERC7160TLTest is Test {
             expectedSupply--;
             assertEq(tokenContract.totalSupply(), expectedSupply);
             assertEq(tokenContract.balanceOf(collector), 2 * batchSize - i);
-            vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+            vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
             tokenContract.tokenURI(i);
             vm.expectRevert();
             tokenContract.ownerOf(i);
@@ -1395,7 +1396,7 @@ contract ERC7160TLTest is Test {
             expectedSupply--;
             assertEq(tokenContract.totalSupply(), expectedSupply);
             assertEq(tokenContract.balanceOf(collector), 3 * batchSize - i);
-            vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+            vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
             tokenContract.tokenURI(i);
             vm.expectRevert();
             tokenContract.ownerOf(i);
@@ -1434,7 +1435,7 @@ contract ERC7160TLTest is Test {
             expectedSupply--;
             assertEq(tokenContract.totalSupply(), expectedSupply);
             assertEq(tokenContract.balanceOf(addresses[i]), 0);
-            vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+            vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
             tokenContract.tokenURI(id);
             vm.expectRevert();
             tokenContract.ownerOf(id);
@@ -1450,7 +1451,7 @@ contract ERC7160TLTest is Test {
         for (uint256 i = 0; i < limit; i++) {
             uint256 id = i + offset;
             vm.startPrank(operator, operator);
-            vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+            vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
             tokenContract.burn(id);
             vm.stopPrank();
         }
@@ -1469,7 +1470,7 @@ contract ERC7160TLTest is Test {
             expectedSupply--;
             assertEq(tokenContract.totalSupply(), expectedSupply);
             assertEq(tokenContract.balanceOf(addresses[i]), 0);
-            vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+            vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
             tokenContract.tokenURI(id);
             vm.expectRevert();
             tokenContract.ownerOf(id);
@@ -1495,7 +1496,7 @@ contract ERC7160TLTest is Test {
             expectedSupply--;
             assertEq(tokenContract.totalSupply(), expectedSupply);
             assertEq(tokenContract.balanceOf(addresses[i]), 0);
-            vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+            vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
             tokenContract.tokenURI(id);
             vm.expectRevert();
             tokenContract.ownerOf(id);
@@ -1540,14 +1541,14 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 2);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId);
 
         // verify operator can't burn
         vm.startPrank(operator, operator);
-        vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
         tokenContract.burn(tokenId + 1);
         vm.stopPrank();
 
@@ -1565,7 +1566,7 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 1);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId + 1);
@@ -1584,7 +1585,7 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 0);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 2);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId + 2);
@@ -1628,14 +1629,14 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 2);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId);
 
         // verify operator can't burn
         vm.startPrank(operator, operator);
-        vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
         tokenContract.burn(tokenId + 1);
         vm.stopPrank();
 
@@ -1651,7 +1652,7 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 1);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId + 1);
@@ -1668,7 +1669,7 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 0);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 2);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId + 2);
@@ -1714,14 +1715,14 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 2);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId);
 
         // verify operator can't burn
         vm.startPrank(operator, operator);
-        vm.expectRevert(ERC7160TL.CallerNotApprovedOrOwner.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotApprovedOrOwner.selector);
         tokenContract.burn(tokenId + 1);
         vm.stopPrank();
 
@@ -1737,7 +1738,7 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 1);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 1);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId + 1);
@@ -1754,7 +1755,7 @@ contract ERC7160TLTest is Test {
         expectedSupply--;
         assertEq(tokenContract.totalSupply(), expectedSupply);
         assertEq(tokenContract.balanceOf(collector), 0);
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURI(tokenId + 2);
         vm.expectRevert();
         tokenContract.ownerOf(tokenId + 2);
@@ -1906,7 +1907,7 @@ contract ERC7160TLTest is Test {
 
         // verify user can't add
         vm.prank(user);
-        vm.expectRevert(ERC7160TL.NotOwnerAdminOrMintContract.selector);
+        vm.expectRevert(ERC7160TLBase.NotOwnerAdminOrMintContract.selector);
         tokenContract.addTokenUris(tokenIds, baseUri);
 
         // verify admin can add
@@ -1963,7 +1964,7 @@ contract ERC7160TLTest is Test {
         string memory baseUri = "baseUri";
 
         // token doesn't exist
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.addTokenUris(tokenIds, baseUri);
 
         // mint token
@@ -1971,18 +1972,18 @@ contract ERC7160TLTest is Test {
 
         // empty token uri
         baseUri = "";
-        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        vm.expectRevert(ERC7160TLBase.EmptyTokenURI.selector);
         tokenContract.addTokenUris(tokenIds, baseUri);
 
         // empty tokenIds list
         baseUri = "baseUri";
         tokenIds = new uint256[](0);
-        vm.expectRevert(ERC7160TL.NoTokensSpecified.selector);
+        vm.expectRevert(ERC7160TLBase.NoTokensSpecified.selector);
         tokenContract.addTokenUris(tokenIds, baseUri);
     }
 
     function test_tokenURIs_errors() public {
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.tokenURIs(1);
     }
 
@@ -1990,7 +1991,7 @@ contract ERC7160TLTest is Test {
         vm.assume(user != address(this));
 
         // token doesn't exist
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.pinTokenURI(1, 0);
 
         // mint token
@@ -1998,11 +1999,11 @@ contract ERC7160TLTest is Test {
 
         // not token owner
         vm.prank(user);
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.pinTokenURI(1, 0);
 
         // invalid token uri index
-        vm.expectRevert(ERC7160TL.InvalidTokenURIIndex.selector);
+        vm.expectRevert(ERC7160TLBase.InvalidTokenURIIndex.selector);
         tokenContract.pinTokenURI(1, 1);
     }
 
@@ -2010,7 +2011,7 @@ contract ERC7160TLTest is Test {
         vm.assume(user != address(this));
 
         // token doesn't exist
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.unpinTokenURI(1);
 
         // mint token
@@ -2018,13 +2019,13 @@ contract ERC7160TLTest is Test {
 
         // not token owner
         vm.prank(user);
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.unpinTokenURI(1);
     }
 
     function test_hasPinnedTokenURI_errors() public {
         // token doesn't exist
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.hasPinnedTokenURI(1);
     }
 
@@ -2702,9 +2703,9 @@ contract ERC7160TLTest is Test {
             abi.encode(false)
         );
         vm.startPrank(delegate);
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.pinTokenURI(1, 0);
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.unpinTokenURI(1);
         vm.stopPrank();
 
@@ -2931,9 +2932,9 @@ contract ERC7160TLTest is Test {
     }
 
     function test_story_nonExistentTokens() public {
-        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        vm.expectRevert(ERC7160TLBase.TokenDoesntExist.selector);
         tokenContract.addCreatorStory(1, "XCOPY", "I AM XCOPY");
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.addStory(1, "NOT XCOPY", "I AM NOT XCOPY");
     }
 
@@ -2961,7 +2962,7 @@ contract ERC7160TLTest is Test {
         vm.stopPrank();
 
         // test that owner can't add collector story
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.addStory(1, "NOT XCOPY", "I AM NOT XCOPY");
     }
 
@@ -2999,9 +3000,9 @@ contract ERC7160TLTest is Test {
         vm.stopPrank();
 
         // test that owner can't add collector story
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.addStory(1, "NOT XCOPY", "I AM NOT XCOPY");
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.addStory(2, "NOT XCOPY", "I AM NOT XCOPY");
     }
 
@@ -3042,9 +3043,9 @@ contract ERC7160TLTest is Test {
         vm.stopPrank();
 
         // test that owner can't add collector story
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.addStory(1, "NOT XCOPY", "I AM NOT XCOPY");
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.addStory(2, "NOT XCOPY", "I AM NOT XCOPY");
     }
 
@@ -3078,7 +3079,7 @@ contract ERC7160TLTest is Test {
         vm.stopPrank();
 
         // test that owner can't add collector story
-        vm.expectRevert(ERC7160TL.CallerNotTokenOwnerOrDelegate.selector);
+        vm.expectRevert(ERC7160TLBase.CallerNotTokenOwnerOrDelegate.selector);
         tokenContract.addStory(1, "NOT XCOPY", "I AM NOT XCOPY");
     }
 
@@ -3150,12 +3151,12 @@ contract ERC7160TLTest is Test {
         tokenContract.addCreatorStory(1, "XCOPY", "I AM XCOPY");
 
         // test collector story reverts
-        vm.expectRevert(ERC7160TL.StoryNotEnabled.selector);
+        vm.expectRevert(ERC7160TLBase.StoryNotEnabled.selector);
         tokenContract.addStory(1, "NOT XCOPY", "I AM NOT XCOPY");
         vm.stopPrank();
 
         // test that owner can't add collector story
-        vm.expectRevert(ERC7160TL.StoryNotEnabled.selector);
+        vm.expectRevert(ERC7160TLBase.StoryNotEnabled.selector);
         tokenContract.addStory(1, "NOT XCOPY", "I AM NOT XCOPY");
     }
 
