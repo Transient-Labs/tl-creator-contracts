@@ -3,13 +3,14 @@ pragma solidity 0.8.30;
 
 import {IERC2981, IERC165} from "@openzeppelin-contracts-5.6.1/interfaces/IERC2981.sol";
 import {Initializable} from "@openzeppelin-contracts-upgradeable-5.6.1/proxy/utils/Initializable.sol";
+import {Math} from "@openzeppelin-contracts-5.6.1/utils/math/Math.sol";
 
 /// @title ERC2981TLUpgradeable.sol
 /// @notice Abstract contract to define a default royalty spec
 ///         while allowing for specific token overrides
 /// @dev Follows ERC-2981 (https://eips.ethereum.org/EIPS/eip-2981)
 /// @author transientlabs.xyz
-/// @custom:version 4.1.0
+/// @custom:version 4.2.0
 abstract contract ERC2981TLUpgradeable is Initializable, IERC2981 {
     /////////////////////////////////////////////////////////////////////
     // Types
@@ -128,7 +129,7 @@ abstract contract ERC2981TLUpgradeable is Initializable, IERC2981 {
         returns (address receiver, uint256 royaltyAmount)
     {
         (address recipient, uint256 percentage) = _getRoyalty(tokenId);
-        return (recipient, salePrice * percentage / BASIS);
+        return (recipient, Math.mulDiv(salePrice, percentage, BASIS));
     }
 
     /////////////////////////////////////////////////////////////////////
