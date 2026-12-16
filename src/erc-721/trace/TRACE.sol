@@ -148,6 +148,18 @@ contract TRACE is
         return _counter;
     }
 
+    /// @notice Function to get the total number of tokens ever minted (including burned tokens)
+    /// @dev Token ids are sequential, so this is also the highest token id minted
+    function totalMinted() external view returns (uint256) {
+        return _counter;
+    }
+
+    /// @notice Function to get the total number of tokens burned
+    /// @dev TRACE tokens can't be burned, so this is always 0 (exposed for parity with other ERC-721 contracts)
+    function totalBurned() external pure returns (uint256) {
+        return 0;
+    }
+
     /////////////////////////////////////////////////////////////////////
     // Access Control Functions
     /////////////////////////////////////////////////////////////////////

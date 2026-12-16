@@ -1366,4 +1366,13 @@ contract TRACETest is Test {
         assertEq(coin.balanceOf(address(420)), 1000);
         assertEq(nft.ownerOf(1), address(420));
     }
+
+    /// @notice #69 - totalMinted / totalBurned
+    function test_totalMinted_totalBurned() public {
+        trace.mint(address(this), "uri");
+        trace.mint(address(this), "uri2");
+        assertEq(trace.totalMinted(), 2);
+        assertEq(trace.totalBurned(), 0);
+        assertEq(trace.totalSupply(), 2);
+    }
 }

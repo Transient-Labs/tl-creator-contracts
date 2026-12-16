@@ -2489,4 +2489,22 @@ contract ERC721TLTest is Test {
         assertEq(coin.balanceOf(address(420)), 1000);
         assertEq(nft.ownerOf(1), address(420));
     }
+
+    /// @notice #69 - totalMinted / totalBurned
+    function test_totalMinted_totalBurned() public {
+        address[] memory addresses = new address[](2);
+        addresses[0] = address(1);
+        addresses[1] = address(2);
+        tokenContract.mint(address(this), "uri"); // 1
+        tokenContract.batchMint(address(this), 3, "batch"); // 2-4
+        tokenContract.airdrop(addresses, "air"); // 5-6
+        assertEq(tokenContract.totalMinted(), 6);
+        assertEq(tokenContract.totalBurned(), 0);
+
+        tokenContract.burn(4);
+        tokenContract.burn(1);
+        assertEq(tokenContract.totalMinted(), 6);
+        assertEq(tokenContract.totalBurned(), 2);
+        assertEq(tokenContract.totalSupply(), 4);
+    }
 }

@@ -104,4 +104,21 @@ contract ERC7160TLModesTest is Test {
         vm.expectRevert(ERC7160TLBase.EmptyTokenURIs.selector);
         editions.mint(address(this), "uri");
     }
+
+    /// @notice #69 - totalMinted / totalBurned in both modes
+    function test_totalMinted_totalBurned_bothModes() public {
+        string[] memory shared = new string[](1);
+        shared[0] = "shared";
+        editions.addTokenUris(shared);
+        ERC7160TLBase[2] memory cs = [perToken, editions];
+        for (uint256 i = 0; i < 2; i++) {
+            ERC7160TLBase c = cs[i];
+            c.mint(address(this), "uri");
+            c.batchMint(address(this), 2, "batch");
+            c.burn(3);
+            assertEq(c.totalMinted(), 3);
+            assertEq(c.totalBurned(), 1);
+            assertEq(c.totalSupply(), 2);
+        }
+    }
 }

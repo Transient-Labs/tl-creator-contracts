@@ -182,6 +182,17 @@ contract ERC721TL is
         return _counter - _burnCounter;
     }
 
+    /// @notice Function to get the total number of tokens ever minted (including burned tokens)
+    /// @dev Token ids are sequential, so this is also the highest token id minted
+    function totalMinted() external view returns (uint256) {
+        return _counter;
+    }
+
+    /// @notice Function to get the total number of tokens burned
+    function totalBurned() external view returns (uint256) {
+        return _burnCounter;
+    }
+
     /////////////////////////////////////////////////////////////////////
     // Access Control Functions
     /////////////////////////////////////////////////////////////////////

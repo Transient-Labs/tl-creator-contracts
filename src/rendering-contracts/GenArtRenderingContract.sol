@@ -53,7 +53,7 @@ import {ERC721TL} from "../erc-721/ERC721TL.sol";
 ///      (mint, royalties, etc.), not a rendering-scoped subset — grant it only to trusted, immutable contracts.
 ///
 /// @dev Deployable directly or as an ERC-1167 minimal proxy clone (call `initialize` after cloning).
-/// @custom:version 4.1.2
+/// @custom:version 4.2.0
 contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     /////////////////////////////////////////////////////////////////////
     // TYPES
@@ -123,7 +123,7 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
         _baseUri = newBaseUri;
 
         ERC721TL nft = ERC721TL(nftContract);
-        nft.emitMetadataUpdateEventBatchToken(1, nft.totalSupply());
+        nft.emitMetadataUpdateEventBatchToken(1, _totalMinted(nft));
 
         emit BaseUriSet(newBaseUri);
     }
@@ -138,7 +138,7 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
         _scriptUri = newScriptUri;
 
         ERC721TL nft = ERC721TL(nftContract);
-        nft.emitMetadataUpdateEventBatchToken(1, nft.totalSupply());
+        nft.emitMetadataUpdateEventBatchToken(1, _totalMinted(nft));
 
         emit ScriptUriSet(newScriptUri);
     }
@@ -205,7 +205,7 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
         _activeScriptVersion = version;
 
         ERC721TL nft = ERC721TL(nftContract);
-        nft.emitMetadataUpdateEventBatchToken(1, nft.totalSupply());
+        nft.emitMetadataUpdateEventBatchToken(1, _totalMinted(nft));
 
         emit ActiveScriptVersionSet(version);
     }
@@ -263,6 +263,17 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     /////////////////////////////////////////////////////////////////////
     // INTERNAL FUNCTIONS
     /////////////////////////////////////////////////////////////////////
+
+    /// @notice Function to get the highest token id minted on the nft contract
+    /// @dev Uses totalMinted (v4.2.0+) so burned tokens don't cause the last token ids to be skipped (#69).
+    ///      Falls back to totalSupply for older nft contracts without totalMinted.
+    function _totalMinted(ERC721TL nft) internal view returns (uint256) {
+        try nft.totalMinted() returns (uint256 minted) {
+            return minted;
+        } catch {
+            return nft.totalSupply();
+        }
+    }
 
     /// @dev Checks the nft contract to verify that the sender is either the owner or an admin
     function _isApprovedSender(address sender) internal view returns (bool) {
