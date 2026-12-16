@@ -19,6 +19,7 @@ import {IStory} from "../../interfaces/IStory.sol";
 import {ITLNftDelegationRegistry} from "../../interfaces/ITLNftDelegationRegistry.sol";
 import {ITRACERSRegistry} from "../../interfaces/ITRACERSRegistry.sol";
 import {ITRACE} from "./ITRACE.sol";
+import {IERC721TLSupply} from "../IERC721TLSupply.sol";
 
 /// @title TRACE.sol
 /// @notice Sovereign T.R.A.C.E. Creator Contract allowing for digital Certificates of Authenticity backed by the blockchain
@@ -32,6 +33,7 @@ contract TRACE is
     EIP712Upgradeable,
     ICreatorBase,
     ITRACE,
+    IERC721TLSupply,
     IStory,
     IERC4906
 {
@@ -144,7 +146,7 @@ contract TRACE is
     /////////////////////////////////////////////////////////////////////
 
     /// @inheritdoc ICreatorBase
-    function totalSupply() external view returns (uint256) {
+    function totalSupply() external view override(ICreatorBase, IERC721TLSupply) returns (uint256) {
         return _counter;
     }
 
@@ -415,7 +417,7 @@ contract TRACE is
                 || interfaceId == 0x49064906 // ERC-4906
                 || interfaceId == type(ICreatorBase).interfaceId || interfaceId == type(IStory).interfaceId
                 || interfaceId == 0x0d23ecb9 // previous story contract version that is still supported
-                || interfaceId == type(ITRACE).interfaceId);
+                || interfaceId == type(ITRACE).interfaceId || interfaceId == type(IERC721TLSupply).interfaceId);
     }
 
     /////////////////////////////////////////////////////////////////////

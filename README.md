@@ -60,6 +60,13 @@ A renderer for generative art (ERC721TL only). `tokenURI` returns a stable `<bas
 ### Access & composability
 Renderer state changes are gated by deferring to the served NFT: the caller must be the NFT's `owner()` or hold `ADMIN_ROLE` on it. The renderers keep no access list of their own, so additional systems compose by being granted `ADMIN_ROLE` on the NFT — for example an admin param-helper, or a collector-seed forwarder that verifies `ownerOf(tokenId)` before calling `setSeed`. Because `ADMIN_ROLE` is NFT-wide (full creator-admin power, not a rendering-scoped subset), only grant it to trusted contracts.
 
+## Interfaces (ERC-165)
+As of 4.2.0, new capabilities get their own small ERC-165 interfaces instead of extending `IERC721TL`:
+- `IERC721TL` (`src/erc-721/IERC721TL.sol`, `0xd294c531`) is frozen and must not change. ERC721TL and ERC7160TL keep reporting it.
+- `IERC721TLSupply` (`src/erc-721/IERC721TLSupply.sol`, `0x62b7a7e8`): `totalSupply`, `totalMinted`, `totalBurned`. Reported by ERC721TL, ERC7160TL and TRACE.
+- `IERC721TLRendering` (`src/erc-721/IERC721TLRendering.sol`, `0xe1eaebb3`): `setRenderingContract`, `renderingContract`, `lockRenderingContract`, `renderingContractLocked`, and the `RenderingContractLocked` event. Reported by ERC721TL only.
+- `IERC7160TL` (`src/erc-721/multi-metadata/IERC7160TL.sol`, `0x2ccc09f4`): the TL-specific ERC-7160 writes (`addTokenUris` overloads, `addCollectionUri`, `updateTokenUri`, `updateSharedUri`, `setUnpinnedFloatState`), the `SharedUriAdded` event, and the `MAX_TOKEN_URIS` / `MAX_SHARED_URIS` getters. Reported by ERC7160TL only. The standard `IERC7160` (`0x06e1bc5b`) is unchanged.
+
 ## Proxy Deployments
 We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for creators to deploy contracts in a cheap and immutable way. Non-upgradeable [ERC-1967](https://eips.ethereum.org/EIPS/eip-1967) proxies can also be used. These contracts are not meant to be upgraded as changes may not be upgrade friendly (i.e. storage layout may break between versions).
 

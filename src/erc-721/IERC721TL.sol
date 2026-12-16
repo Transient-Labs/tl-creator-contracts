@@ -4,6 +4,8 @@ pragma solidity ^0.8.22;
 /// @title IERC721TL.sol
 /// @notice Interface for ERC721TL
 /// @dev Interface id = 0xd294c531
+/// @dev Frozen: this interface and its id must not change. New capabilities get their own interfaces
+///      (e.g. IERC721TLSupply, IERC721TLRendering, IERC7160TL).
 /// @author mpeyfuss
 /// @custom:version 3.0.0
 interface IERC721TL {

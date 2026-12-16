@@ -18,6 +18,8 @@ import {IStory} from "../../interfaces/IStory.sol";
 import {ITLNftDelegationRegistry} from "../../interfaces/ITLNftDelegationRegistry.sol";
 import {ITransferValidator} from "../../interfaces/ITransferValidator.sol";
 import {IERC721TL} from "../IERC721TL.sol";
+import {IERC721TLSupply} from "../IERC721TLSupply.sol";
+import {IERC7160TL} from "./IERC7160TL.sol";
 
 /// @title ERC7160TL.sol
 /// @notice Sovereign ERC-7160 Creator Contract with Story Inscriptions
@@ -38,6 +40,8 @@ contract ERC7160TL is
     ICreatorBase,
     ICreatorToken,
     IERC721TL,
+    IERC721TLSupply,
+    IERC7160TL,
     IStory,
     IERC4906,
     IERC7160
@@ -109,9 +113,6 @@ contract ERC7160TL is
     /////////////////////////////////////////////////////////////////////
     // Custom Errors
     /////////////////////////////////////////////////////////////////////
-
-    /// @dev Event emitted when an entry is appended to the shared metadata log
-    event SharedUriAdded(uint256 indexed entryId, uint8 scope, bool appendId);
 
     /// @dev Token uri is an empty string
     error EmptyTokenURI();
@@ -229,7 +230,7 @@ contract ERC7160TL is
     /////////////////////////////////////////////////////////////////////
 
     /// @inheritdoc ICreatorBase
-    function totalSupply() external view returns (uint256) {
+    function totalSupply() external view override(ICreatorBase, IERC721TLSupply) returns (uint256) {
         return _counter - _burnCounter;
     }
 
@@ -735,7 +736,8 @@ contract ERC7160TL is
                 || interfaceId == type(IERC7160).interfaceId || interfaceId == type(ICreatorBase).interfaceId
                 || interfaceId == type(ICreatorToken).interfaceId || interfaceId == type(IStory).interfaceId
                 || interfaceId == 0x0d23ecb9 // previous story contract version that is still supported
-                || interfaceId == type(IERC721TL).interfaceId);
+                || interfaceId == type(IERC721TL).interfaceId || interfaceId == type(IERC721TLSupply).interfaceId
+                || interfaceId == type(IERC7160TL).interfaceId);
     }
 
     /////////////////////////////////////////////////////////////////////
