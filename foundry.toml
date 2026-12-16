@@ -5,9 +5,7 @@ out = 'out'
 libs = ["dependencies"]
 auto_detect_solc = true
 optimizer = true
-optimizer_runs = 2000
-additional_compiler_profiles = [{ name = "erc7160", optimizer_runs = 820 }]
-compilation_restrictions = [{ paths = "src/erc-721/multi-metadata/ERC7160TL.sol", optimizer_runs = 820 }]
+optimizer_runs = 800
 bytecode_hash = "none"
 cbor_metadata = false
 verbosity = 3

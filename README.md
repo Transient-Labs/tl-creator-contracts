@@ -75,6 +75,8 @@ We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for
 2. Run `make install` or `make update`
 3. Run `make test-*`
 
+Compiler settings are in `foundry.toml`: solc 0.8.30 with the optimizer on and a single `optimizer_runs = 800` for every contract. 800 keeps ERC7160TL, the largest contract, under the 24,576-byte limit with margin to spare.
+
 ## Building InitCode for the TL Universal Deployer
 1. Navigate the the contract type you want to deploy
 2. Look at the initialize function to see the function signature
