@@ -36,12 +36,13 @@ Our core ERC-721 creator contract.
 Our core ERC-1155 creator contract.
 
 ### ERC7160TL
-Our implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160). This brings multiple pieces of metadata to NFTs and allows token holders to pin or unpin metadata as they please. Only the contract owner/admin (or approved mint contracts) have the ability to add metadata for a token, and as of 4.2.0 the owner/admin can update any single uri with `updateTokenUri(tokenId, index, newUri)` (the index matches `tokenURIs`, so pins are preserved).
+Our implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160). This brings multiple pieces of metadata to NFTs and allows token holders to pin or unpin metadata as they please. Only the contract owner/admin (or approved mint contracts) can add metadata.
 
-### ERC7160TLEditions
-An implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160) but with a focus on editions. Rather than have multiple pieces of metadata per token, like in ERC7160TL, there is a contract-wide metadata array from which token holders can choose to pin. This allows for immense flexibility and gas efficiency for ERC-721 editions.
-
-As of 4.2.0, both contracts share one implementation (`ERC7160TLBase`). `ERC7160TL` and `ERC7160TLEditions` are thin wrappers that fix the metadata mode as an immutable, so ERC-1167 clones read the mode from the implementation they point to. Both expose the same ABI (a superset of both 4.1.x ABIs); functions for the other mode revert with `MetadataModeMismatch()`, and `isEditions()` reports the mode.
+As of 4.2.0 there is a single ERC-7160 contract (ERC7160TLEditions was folded into it). A token's uri list is its mint uri (index 0), followed by its own entries and every shared entry that covers it, in the order they were added:
+- `addTokenUris(uint256[] tokenIds, string uri)` with one token id adds an own entry for that token (uri used as-is). With many token ids it adds one shared folder entry, so each token resolves to uri/tokenId (consecutive ids are stored as a range, others as a bitmap).
+- `addTokenUris(string[] uris)` adds collection-wide shared uris (the old editions behavior), and `addCollectionUri(string baseUri)` adds a collection-wide folder (baseUri/tokenId).
+- `updateTokenUri(tokenId, index, newUri)` updates index 0 or one of the token's own entries; `updateSharedUri(entryId, newUri)` updates a shared entry (ids are emitted in `SharedUriAdded`).
+- Everything is append-only, so indices never shift and pins always point at the same entry. Caps: 1000 own entries per token and 1000 shared entries.
 
 ## Rendering Contracts
 Rendering contracts (`src/rendering-contracts/`) externalize `tokenURI` logic. When a creator contract has a rendering contract set, its `tokenURI(tokenId)` delegates to the renderer's `tokenURI(tokenId)`. All renderers implement `IRenderingContract` and advertise it via ERC-165, so backends/indexers can detect them by reading `renderingContract()` on the NFT. Like the creator contracts, they are deployable directly or as immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) clones — call `initialize(...)` after cloning.
