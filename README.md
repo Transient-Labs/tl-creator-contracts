@@ -42,7 +42,8 @@ As of 4.2.0 there is a single ERC-7160 contract (ERC7160TLEditions was folded in
 - `addTokenUris(uint256[] tokenIds, string uri)` with one token id adds an own entry for that token (uri used as-is). With many token ids it adds one shared folder entry, so each token resolves to uri/tokenId (consecutive ids are stored as a range, others as a bitmap).
 - `addTokenUris(string[] uris)` adds collection-wide shared uris (the old editions behavior), and `addCollectionUri(string baseUri)` adds a collection-wide folder (baseUri/tokenId).
 - `updateTokenUri(tokenId, index, newUri)` updates index 0 or one of the token's own entries; `updateSharedUri(entryId, newUri)` updates a shared entry (ids are emitted in `SharedUriAdded`).
-- Everything is append-only, so indices never shift and pins always point at the same entry. Caps: 1000 own entries per token and 1000 shared entries.
+- `addTokenUris(uint256 tokenId, string[] uris)` appends several uris, as-is, as own entries of one token in a single transaction, and emits one `MetadataUpdate`.
+- Everything is append-only, so indices never shift and pins always point at the same entry. Caps: 500 own entries per token and 500 shared entries.
 
 ## Rendering Contracts
 Rendering contracts (`src/rendering-contracts/`) externalize `tokenURI` logic. When a creator contract has a rendering contract set, its `tokenURI(tokenId)` delegates to the renderer's `tokenURI(tokenId)`. All renderers implement `IRenderingContract` and advertise it via ERC-165, so backends/indexers can detect them by reading `renderingContract()` on the NFT. Like the creator contracts, they are deployable directly or as immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) clones — call `initialize(...)` after cloning.

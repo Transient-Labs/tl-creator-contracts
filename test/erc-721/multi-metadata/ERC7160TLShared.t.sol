@@ -89,8 +89,8 @@ contract ERC7160TLSharedTest is Test {
         clone.mint(address(this), "m");
         clone.addTokenUris(_strs("shared"));
         assertEq(clone.VERSION(), "4.2.0");
-        assertEq(clone.MAX_TOKEN_URIS(), 1000);
-        assertEq(clone.MAX_SHARED_URIS(), 1000);
+        assertEq(clone.MAX_TOKEN_URIS(), 500);
+        assertEq(clone.MAX_SHARED_URIS(), 500);
         (, string[] memory uris,) = clone.tokenURIs(1);
         assertEq(uris.length, 2);
         assertEq(uris[1], "shared");
@@ -669,5 +669,170 @@ contract ERC7160TLSharedTest is Test {
             }
             assertEq(c.tokenURI(first + 3), "single");
         }
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // addTokenUris(uint256 tokenId, string[] uris)
+    /////////////////////////////////////////////////////////////////////
+
+    function _five() internal pure returns (string[] memory u) {
+        u = new string[](5);
+        for (uint256 i = 0; i < 5; i++) {
+            u[i] = string(abi.encodePacked("batch", vm.toString(i)));
+        }
+    }
+
+    function test_batchOwn_appendsInOrder_asIs_singleEvent() public {
+        c.mint(address(this), "m1");
+        c.mint(address(this), "m2");
+        vm.recordLogs();
+        c.addTokenUris(1, _five());
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 updates = 0;
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics[0] == MetadataUpdate.selector) updates++;
+        }
+        assertEq(updates, 1);
+        vm.expectEmit(true, true, true, true);
+        emit MetadataUpdate(1);
+        c.addTokenUris(1, _strs("again"));
+
+        string[] memory u = _uris(1);
+        assertEq(u.length, 7);
+        assertEq(u[1], "batch0");
+        assertEq(u[5], "batch4");
+        assertEq(u[6], "again");
+        assertEq(_uris(2).length, 1);
+    }
+
+    function test_batchOwn_mixedWithShared_orderAndPinStability() public {
+        c.mint(address(this), "m1");
+        c.mint(address(this), "m2");
+        c.addTokenUris(_strs("all0")); //          shared 0
+        c.addTokenUris(1, _five()); //             own 0..4, recorded len 1
+        c.addTokenUris(_ids(1, 2), "range"); //    shared 1 (folder)
+        c.addTokenUris(1, _strs("own5", "own6")); // own 5,6 recorded len 2
+        c.addCollectionUri("col"); //              shared 2
+
+        string[] memory e = new string[](11);
+        e[0] = "m1";
+        e[1] = "all0";
+        e[2] = "batch0";
+        e[3] = "batch1";
+        e[4] = "batch2";
+        e[5] = "batch3";
+        e[6] = "batch4";
+        e[7] = "range/1";
+        e[8] = "own5";
+        e[9] = "own6";
+        e[10] = "col/1";
+        _assertUris(1, e);
+        assertEq(_uris(2).length, 4);
+
+        // pin a batch-own entry and a later own entry
+        c.pinTokenURI(1, 4);
+        assertEq(c.tokenURI(1), "batch2");
+        c.pinTokenURI(2, 2); // range/2
+
+        // later appends of every kind
+        c.addTokenUris(1, _five());
+        c.addTokenUris(_strs("all1"));
+        c.addTokenUris(_ids(1), "ownLater");
+
+        (uint256 index, string[] memory u, bool pinned) = c.tokenURIs(1);
+        assertTrue(pinned);
+        assertEq(index, 4);
+        assertEq(u[4], "batch2");
+        assertEq(u.length, 18);
+        assertEq(u[11], "batch0");
+        assertEq(u[15], "batch4");
+        assertEq(u[16], "all1");
+        assertEq(u[17], "ownLater");
+        assertEq(c.tokenURI(1), "batch2");
+        assertEq(c.tokenURI(2), "range/2");
+
+        // update one of the batch's own entries in place
+        c.updateTokenUri(1, 5, "batch3-fixed");
+        assertEq(_uris(1)[5], "batch3-fixed");
+        assertEq(c.tokenURI(1), "batch2");
+
+        // float -> latest own entry
+        c.unpinTokenURI(1);
+        c.setUnpinnedFloatState(true);
+        assertEq(c.tokenURI(1), "ownLater");
+    }
+
+    function test_batchOwn_capBoundary() public {
+        c.mint(address(this), "m");
+        uint256 max = c.MAX_TOKEN_URIS();
+        string[] memory many = new string[](max - 1);
+        for (uint256 i = 0; i < max - 1; i++) {
+            many[i] = "x";
+        }
+        c.addTokenUris(1, many); // max - 1 own entries
+        // 2 more would exceed the cap
+        vm.expectRevert(ERC7160TL.TooManyTokenURIs.selector);
+        c.addTokenUris(1, _strs("a", "b"));
+        assertEq(_uris(1).length, max); // atomic: nothing added
+        // exactly reaching the cap is fine
+        c.addTokenUris(1, _strs("a"));
+        assertEq(_uris(1).length, max + 1);
+        vm.expectRevert(ERC7160TL.TooManyTokenURIs.selector);
+        c.addTokenUris(1, _strs("b"));
+        // single-id path hits the same cap
+        vm.expectRevert(ERC7160TL.TooManyTokenURIs.selector);
+        c.addTokenUris(_ids(1), "b");
+        string[] memory whole = new string[](max + 1);
+        for (uint256 i = 0; i <= max; i++) {
+            whole[i] = "x";
+        }
+        c.mint(address(this), "m2");
+        vm.expectRevert(ERC7160TL.TooManyTokenURIs.selector);
+        c.addTokenUris(2, whole);
+        // shared entries don't count toward the own cap
+        c.addTokenUris(_strs("all"));
+        assertEq(_uris(1).length, max + 2);
+    }
+
+    function test_batchOwn_emptyInputsAndExistence() public {
+        vm.expectRevert(ERC7160TL.EmptyTokenURIs.selector);
+        c.addTokenUris(1, new string[](0));
+        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        c.addTokenUris(1, _five());
+        c.mint(address(this), "m");
+        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        c.addTokenUris(1, _strs("ok", ""));
+        assertEq(_uris(1).length, 1);
+        // burned token: same as the single-id own-entry path
+        c.burn(1);
+        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        c.addTokenUris(1, _five());
+        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        c.addTokenUris(_ids(1), "x");
+    }
+
+    function test_batchOwn_accessControl(address user) public {
+        vm.assume(user != address(this) && user != address(0));
+        c.mint(user, "m");
+        address[] memory users = new address[](1);
+        users[0] = user;
+
+        // token owner can't add
+        vm.prank(user);
+        vm.expectRevert(ERC7160TL.NotOwnerAdminOrMintContract.selector);
+        c.addTokenUris(1, _five());
+
+        c.setApprovedMintContracts(users, true);
+        vm.prank(user);
+        c.addTokenUris(1, _five());
+        c.setApprovedMintContracts(users, false);
+
+        c.setRole(c.ADMIN_ROLE(), users, true);
+        vm.prank(user);
+        c.addTokenUris(1, _five());
+        c.setRole(c.ADMIN_ROLE(), users, false);
+
+        c.addTokenUris(1, _five());
+        assertEq(_uris(1).length, 16);
     }
 }

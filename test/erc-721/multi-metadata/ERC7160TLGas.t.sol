@@ -12,6 +12,7 @@ abstract contract ERC7160TLGasBase is Test {
     using Strings for uint256;
 
     ERC7160TL c;
+    uint256 internal CAP; // MAX_TOKEN_URIS == MAX_SHARED_URIS
 
     function _ar(uint256 i) internal pure returns (string memory) {
         // 38 chars + 5 digit counter = 43 char tx id
@@ -27,6 +28,7 @@ abstract contract ERC7160TLGasBase is Test {
         c = new ERC7160TL(false);
         address[] memory admins = new address[](0);
         c.initialize("Gas", "GAS", address(this), 1000, address(this), admins, true, address(0), 0, address(0));
+        CAP = c.MAX_TOKEN_URIS();
         c.mint(address(this), _ar(99999)); // token 1
         c.batchMint(address(this), 2, _ar(99998)); // tokens 2, 3
     }
@@ -52,11 +54,11 @@ abstract contract ERC7160TLGasBase is Test {
     }
 }
 
-/// @dev token 1: 1000 own entries + 1000 shared ALL entries, interleaved (2001 uris)
+/// @dev token 1: CAP own entries + CAP shared ALL entries, interleaved (2 * CAP + 1 uris)
 contract ERC7160TLGasFullCap is ERC7160TLGasBase {
     function setUp() public {
         _deploy();
-        uint256 max = c.MAX_TOKEN_URIS();
+        uint256 max = CAP;
         string[] memory one = new string[](1);
         for (uint256 i = 0; i < max; i++) {
             c.addTokenUris(_ids(1), _ar(i));
@@ -66,7 +68,7 @@ contract ERC7160TLGasFullCap is ERC7160TLGasBase {
     }
 
     function test_gas_fullCap_tokenURIs() public {
-        _measureTokenURIs("full cap (1000 own + 1000 ALL)");
+        _measureTokenURIs("full cap (CAP own + CAP ALL)");
     }
 
     function test_gas_fullCap_tokenURI_unpinned() public {
@@ -79,28 +81,28 @@ contract ERC7160TLGasFullCap is ERC7160TLGasBase {
     }
 
     function test_gas_fullCap_tokenURI_pinnedShared() public {
-        c.pinTokenURI(1, 1000);
+        c.pinTokenURI(1, CAP);
         _measureTokenURI("full cap, pinned to shared");
     }
 
     function test_gas_fullCap_pinTokenURI_last() public {
         uint256 g = gasleft();
-        c.pinTokenURI(1, 2000);
+        c.pinTokenURI(1, 2 * CAP);
         emit log_named_uint("full cap pinTokenURI(last index) gas", g - gasleft());
     }
 }
 
-/// @dev token 1: 1000 own entries only
+/// @dev token 1: CAP own entries only
 contract ERC7160TLGasOwnCap is ERC7160TLGasBase {
     function setUp() public {
         _deploy();
-        for (uint256 i = 0; i < 1000; i++) {
+        for (uint256 i = 0; i < CAP; i++) {
             c.addTokenUris(_ids(1), _ar(i));
         }
     }
 
     function test_gas_ownCap_tokenURIs() public {
-        _measureTokenURIs("own cap (1000 own)");
+        _measureTokenURIs("own cap (CAP own)");
     }
 
     function test_gas_ownCap_tokenURI_float() public {
@@ -109,17 +111,17 @@ contract ERC7160TLGasOwnCap is ERC7160TLGasBase {
     }
 }
 
-/// @dev 1000 shared ALL folder entries (appendId -> string concat per uri)
+/// @dev CAP shared ALL folder entries (appendId -> string concat per uri)
 contract ERC7160TLGasFolderCap is ERC7160TLGasBase {
     function setUp() public {
         _deploy();
-        for (uint256 i = 0; i < 1000; i++) {
+        for (uint256 i = 0; i < CAP; i++) {
             c.addCollectionUri(_ar(i));
         }
     }
 
     function test_gas_folderCap_tokenURIs() public {
-        _measureTokenURIs("folder cap (1000 ALL appendId)");
+        _measureTokenURIs("folder cap (CAP ALL appendId)");
     }
 
     function test_gas_folderCap_tokenURI_float() public {
@@ -128,45 +130,45 @@ contract ERC7160TLGasFolderCap is ERC7160TLGasBase {
     }
 }
 
-/// @dev worst case scan: 1000 SET entries that cover tokens 2 and 3 but not token 1
+/// @dev worst case scan: CAP SET entries that cover tokens 2 and 3 but not token 1
 contract ERC7160TLGasSetMiss is ERC7160TLGasBase {
     function setUp() public {
         _deploy();
         uint256[] memory ids = new uint256[](2);
         ids[0] = 3;
         ids[1] = 2; // not consecutive ascending -> SET
-        for (uint256 i = 0; i < 1000; i++) {
+        for (uint256 i = 0; i < CAP; i++) {
             c.addTokenUris(ids, _ar(i));
         }
         c.addTokenUris(_ids(1), _ar(5000)); // one own entry before... (added last, so float scan stops immediately)
     }
 
     function test_gas_setMiss_tokenURIs() public {
-        _measureTokenURIs("1000 SET misses + 1 own");
+        _measureTokenURIs("CAP SET misses + 1 own");
     }
 
     function test_gas_setMiss_pinTokenURI() public {
         uint256 g = gasleft();
         c.pinTokenURI(1, 1);
-        emit log_named_uint("1000 SET misses pinTokenURI(1) gas", g - gasleft());
+        emit log_named_uint("CAP SET misses pinTokenURI(1) gas", g - gasleft());
     }
 }
 
-/// @dev worst case float scan: token 1 has no own entries, 1000 SET entries not covering it
+/// @dev worst case float scan: token 1 has no own entries, CAP SET entries not covering it
 contract ERC7160TLGasSetMissFloat is ERC7160TLGasBase {
     function setUp() public {
         _deploy();
         uint256[] memory ids = new uint256[](2);
         ids[0] = 3;
         ids[1] = 2;
-        for (uint256 i = 0; i < 1000; i++) {
+        for (uint256 i = 0; i < CAP; i++) {
             c.addTokenUris(ids, _ar(i));
         }
         c.setUnpinnedFloatState(true);
     }
 
     function test_gas_setMiss_tokenURI_float_worstScan() public {
-        _measureTokenURI("1000 SET misses, float (worst scan)");
+        _measureTokenURI("CAP SET misses, float (worst scan)");
     }
 }
 
@@ -242,3 +244,40 @@ contract ERC7160TLGasWrites is ERC7160TLGasBase {
     }
 }
 
+/// @dev addTokenUris(uint256, string[]) write cost for 5 Arweave-length uris on one token
+contract ERC7160TLGasBatchOwn is ERC7160TLGasBase {
+    function setUp() public {
+        _deploy();
+    }
+
+    function _fiveAr(uint256 start) internal pure returns (string[] memory u) {
+        u = new string[](5);
+        for (uint256 i = 0; i < 5; i++) {
+            u[i] = _ar(start + i);
+        }
+    }
+
+    function test_gas_write_batchOwn5_first() public {
+        string[] memory uris = _fiveAr(1);
+        uint256 g = gasleft();
+        c.addTokenUris(1, uris);
+        emit log_named_uint("addTokenUris(tokenId, 5 uris), first entries gas", g - gasleft());
+    }
+
+    function test_gas_write_batchOwn5_later() public {
+        c.addTokenUris(1, _fiveAr(1));
+        string[] memory uris = _fiveAr(10);
+        uint256 g = gasleft();
+        c.addTokenUris(1, uris);
+        emit log_named_uint("addTokenUris(tokenId, 5 uris), later entries gas", g - gasleft());
+    }
+
+    function test_gas_write_singleId5Times() public {
+        uint256[] memory ids = _ids(1);
+        uint256 g = gasleft();
+        for (uint256 i = 0; i < 5; i++) {
+            c.addTokenUris(ids, _ar(100 + i));
+        }
+        emit log_named_uint("5x addTokenUris(1 id) on one token gas", g - gasleft());
+    }
+}

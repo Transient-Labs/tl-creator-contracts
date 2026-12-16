@@ -85,8 +85,8 @@ contract ERC7160TL is
     /////////////////////////////////////////////////////////////////////
 
     string public constant VERSION = "4.2.0";
-    uint256 public constant MAX_TOKEN_URIS = 1000; // max own entries per token
-    uint256 public constant MAX_SHARED_URIS = 1000; // max entries in the shared log
+    uint256 public constant MAX_TOKEN_URIS = 500; // max own entries per token
+    uint256 public constant MAX_SHARED_URIS = 500; // max entries in the shared log
     uint8 private constant SCOPE_ALL = 0;
     uint8 private constant SCOPE_RANGE = 1;
     uint8 private constant SCOPE_SET = 2;
@@ -441,6 +441,29 @@ contract ERC7160TL is
             _pushSharedEntry(SCOPE_ALL, false, tokenUris[i], 0, 0);
         }
         _emitAllMetadataUpdate();
+    }
+
+    /// @notice Function to add several uris to a single token in one transaction
+    /// @dev Appends each uri, as-is, as one of the token's own entries, in order. Emits a single MetadataUpdate
+    /// @dev Must be called by contract owner, admin, or approved mint contract
+    /// @param tokenId The token id that gets the uris
+    /// @param uris Array of uris to append (must be non-empty, and no uri may be empty)
+    function addTokenUris(uint256 tokenId, string[] calldata uris) external {
+        _checkMetadataAdder();
+        uint256 numUris = uris.length;
+        if (numUris == 0) revert EmptyTokenURIs();
+        _requireExists(tokenId);
+        MultiMetadata storage m = _multiMetadatas[tokenId];
+        uint256 ownIndex = m.sharedLens.length;
+        if (ownIndex + numUris > MAX_TOKEN_URIS) revert TooManyTokenURIs();
+        uint32 sharedLen = uint32(_sharedEntries.length);
+        for (uint256 i = 0; i < numUris; ++i) {
+            string calldata uri = uris[i];
+            if (bytes(uri).length == 0) revert EmptyTokenURI();
+            m.sharedLens.push(sharedLen);
+            m.uris[ownIndex++] = uri;
+        }
+        emit MetadataUpdate(tokenId);
     }
 
     /// @notice Function to add a folder uri for every token (each token resolves to baseUri/tokenId)
