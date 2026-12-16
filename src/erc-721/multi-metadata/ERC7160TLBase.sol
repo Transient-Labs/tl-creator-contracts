@@ -57,6 +57,8 @@ abstract contract ERC7160TLBase is
     }
 
     /// @dev Struct for specifying base uri index and folder index
+    /// @dev If folderIndex == FULL_URI, the entry at baseUriIndex is a full uri (set via updateTokenUri)
+    ///      and is returned as-is instead of "baseUri/folderIndex"
     struct MetadataLoc {
         uint128 baseUriIndex;
         uint128 folderIndex;
@@ -80,6 +82,7 @@ abstract contract ERC7160TLBase is
     /////////////////////////////////////////////////////////////////////
 
     string public constant VERSION = "4.2.0";
+    uint128 private constant FULL_URI = type(uint128).max; // folder index sentinel for full (updated) uris
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
     bytes32 public constant APPROVED_MINT_CONTRACT = keccak256("APPROVED_MINT_CONTRACT");
     uint256 private _counter; // token ids
@@ -412,6 +415,36 @@ abstract contract ERC7160TLBase is
         }
     }
 
+    /// @notice Function to update a single token uri (#66)
+    /// @dev Requires owner or admin. The index matches the uris array returned by tokenURIs, so pins are preserved.
+    ///      Per-token mode: index 0 is the uri set at mint, later indices are uris added with addTokenUris.
+    ///      Editions mode: tokenId is ignored and the shared uri at index is updated for every token.
+    /// @param tokenId The token id (ignored in editions mode)
+    /// @param index The index of the uri to update
+    /// @param newUri The new uri (full uri, not a base uri)
+    function updateTokenUri(uint256 tokenId, uint256 index, string calldata newUri)
+        external
+        onlyRoleOrOwner(ADMIN_ROLE)
+    {
+        if (bytes(newUri).length == 0) revert EmptyTokenURI();
+        if (_EDITIONS) {
+            if (index >= _editionUris.length) revert InvalidTokenURIIndex();
+            _editionUris[index] = newUri;
+            if (_counter > 0) emit BatchMetadataUpdate(1, _counter);
+        } else {
+            if (!_exists(tokenId)) revert TokenDoesntExist();
+            if (index >= _numTokenUris(tokenId)) revert InvalidTokenURIIndex();
+            if (index == 0) {
+                _tokenUris[tokenId] = newUri;
+            } else {
+                _multiMetadatas[tokenId].metadataLocs[index - 1] =
+                    MetadataLoc(uint128(_multiMetadataBaseUris.length), FULL_URI);
+                _multiMetadataBaseUris.push(newUri);
+            }
+            emit MetadataUpdate(tokenId);
+        }
+    }
+
     /// @notice Function to get the metadata mode
     /// @return bool True if editions mode (shared uris), false if per-token mode
     function isEditions() external view returns (bool) {
@@ -678,6 +711,7 @@ abstract contract ERC7160TLBase is
         returns (string memory uri)
     {
         MetadataLoc memory loc = multiMetadata.metadataLocs[index];
+        if (loc.folderIndex == FULL_URI) return _multiMetadataBaseUris[loc.baseUriIndex];
         uri = string(
             abi.encodePacked(_multiMetadataBaseUris[loc.baseUriIndex], "/", uint256(loc.folderIndex).toString())
         );
