@@ -36,10 +36,12 @@ Our core ERC-721 creator contract.
 Our core ERC-1155 creator contract.
 
 ### ERC7160TL
-Our implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160). This brings multiple pieces of metadata to NFTs and allows token holders to pin or unpin metadata as they please. Only the contract owner/admin have the ability to add metadata for a token.
+Our implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160). This brings multiple pieces of metadata to NFTs and allows token holders to pin or unpin metadata as they please. Only the contract owner/admin (or approved mint contracts) have the ability to add metadata for a token, and as of 4.2.0 the owner/admin can update any single uri with `updateTokenUri(tokenId, index, newUri)` (the index matches `tokenURIs`, so pins are preserved).
 
 ### ERC7160TLEditions
 An implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160) but with a focus on editions. Rather than have multiple pieces of metadata per token, like in ERC7160TL, there is a contract-wide metadata array from which token holders can choose to pin. This allows for immense flexibility and gas efficiency for ERC-721 editions.
+
+As of 4.2.0, both contracts share one implementation (`ERC7160TLBase`). `ERC7160TL` and `ERC7160TLEditions` are thin wrappers that fix the metadata mode as an immutable, so ERC-1167 clones read the mode from the implementation they point to. Both expose the same ABI (a superset of both 4.1.x ABIs); functions for the other mode revert with `MetadataModeMismatch()`, and `isEditions()` reports the mode.
 
 ## Rendering Contracts
 Rendering contracts (`src/rendering-contracts/`) externalize `tokenURI` logic. When a creator contract has a rendering contract set, its `tokenURI(tokenId)` delegates to the renderer's `tokenURI(tokenId)`. All renderers implement `IRenderingContract` and advertise it via ERC-165, so backends/indexers can detect them by reading `renderingContract()` on the NFT. Like the creator contracts, they are deployable directly or as immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) clones — call `initialize(...)` after cloning.

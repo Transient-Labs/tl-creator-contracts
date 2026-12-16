@@ -23,7 +23,7 @@ import {IERC721TL} from "./IERC721TL.sol";
 /// @title ERC721TL.sol
 /// @notice Sovereign ERC-721 Creator Contract with Mutable Metadata and Story Inscriptions
 /// @author mpeyfuss
-/// @custom:version 4.1.2
+/// @custom:version 4.2.0
 contract ERC721TL is
     ERC721Upgradeable,
     OwnableAccessControlUpgradeable,
@@ -57,7 +57,7 @@ contract ERC721TL is
     // State Variables
     /////////////////////////////////////////////////////////////////////
 
-    string public constant VERSION = "4.1.2";
+    string public constant VERSION = "4.2.0";
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
     bytes32 public constant APPROVED_MINT_CONTRACT = keccak256("APPROVED_MINT_CONTRACT");
     uint256 private _counter; // token ids
