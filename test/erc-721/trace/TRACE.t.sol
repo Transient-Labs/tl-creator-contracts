@@ -1375,4 +1375,21 @@ contract TRACETest is Test {
         assertEq(trace.totalBurned(), 0);
         assertEq(trace.totalSupply(), 2);
     }
+
+    /// @notice #70 - binary searched airdrop batches
+    function test_airdropLookup_manyBatches() public {
+        address[] memory addresses = new address[](2);
+        addresses[0] = address(1);
+        addresses[1] = address(2);
+        for (uint256 b = 0; b < 10; b++) {
+            trace.airdrop(addresses, string(abi.encodePacked("air", vm.toString(b))));
+            trace.mint(address(this), "single");
+        }
+        for (uint256 b = 0; b < 10; b++) {
+            uint256 first = b * 3 + 1;
+            assertEq(trace.tokenURI(first), string(abi.encodePacked("air", vm.toString(b), "/0")));
+            assertEq(trace.tokenURI(first + 1), string(abi.encodePacked("air", vm.toString(b), "/1")));
+            assertEq(trace.tokenURI(first + 2), "single");
+        }
+    }
 }

@@ -300,7 +300,7 @@ contract TRACE is
         if (!_exists(tokenId)) revert TokenDoesntExist();
         string memory uri = _tokenUris[tokenId];
         if (bytes(uri).length == 0) {
-            uri = _getBatchInfo(tokenId);
+            uri = _getBatchUri(tokenId);
         }
         return uri;
     }
@@ -422,22 +422,37 @@ contract TRACE is
     // Internal Functions
     /////////////////////////////////////////////////////////////////////
 
-    /// @notice function to get batch mint info
-    /// @param tokenId token id to look up for batch mint info
-    /// @return string the uri for the tokenId
-    function _getBatchInfo(uint256 tokenId) internal view returns (string memory) {
-        uint256 i = 0;
-        for (i; i < _batchMints.length; i++) {
-            if (tokenId >= _batchMints[i].fromTokenId && tokenId <= _batchMints[i].toTokenId) {
-                break;
+    /// @notice Function to find the batch mint containing a token id (#70)
+    /// @dev Batch mints are pushed with increasing, non-overlapping token id ranges, so the array is sorted
+    ///      and can be binary searched. Uses a storage pointer so the base uri string is never loaded.
+    /// @param tokenId The token id to look up
+    /// @return found Whether the token id is in a batch mint
+    /// @return index The index of the batch mint in the batch mints array
+    function _findBatchMint(uint256 tokenId) internal view returns (bool found, uint256 index) {
+        uint256 low = 0;
+        uint256 high = _batchMints.length;
+        while (low < high) {
+            uint256 mid = (low + high) / 2;
+            BatchMint storage batch = _batchMints[mid];
+            if (tokenId < batch.fromTokenId) {
+                high = mid;
+            } else if (tokenId > batch.toTokenId) {
+                low = mid + 1;
+            } else {
+                return (true, mid);
             }
         }
-        if (i >= _batchMints.length) {
-            return "";
+    }
+
+    /// @notice Function to get the uri for a token in a batch mint
+    /// @param tokenId The token id to look up
+    /// @return uri The uri, or an empty string if the token isn't in a batch mint
+    function _getBatchUri(uint256 tokenId) internal view returns (string memory uri) {
+        (bool found, uint256 i) = _findBatchMint(tokenId);
+        if (found) {
+            BatchMint storage batch = _batchMints[i];
+            uri = string(abi.encodePacked(batch.baseUri, "/", (tokenId - batch.fromTokenId).toString()));
         }
-        string memory tokenUri =
-            string(abi.encodePacked(_batchMints[i].baseUri, "/", (tokenId - _batchMints[i].fromTokenId).toString()));
-        return tokenUri;
     }
 
     /// @notice Function to check if a token exists

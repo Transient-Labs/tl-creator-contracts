@@ -2507,4 +2507,65 @@ contract ERC721TLTest is Test {
         assertEq(tokenContract.totalBurned(), 2);
         assertEq(tokenContract.totalSupply(), 4);
     }
+
+    /// @notice #70 - binary search over many batch mints interleaved with single mints
+    function test_batchLookup_manyBatches(uint8 numBatches, uint8 seed) public {
+        numBatches = uint8(bound(numBatches, 1, 40));
+        uint256 id = 0;
+        for (uint256 b = 0; b < numBatches; b++) {
+            address creator = address(uint160(1000 + b));
+            uint256 size = 2 + (uint256(keccak256(abi.encode(seed, b))) % 5);
+            tokenContract.batchMint(creator, uint128(size), string(abi.encodePacked("batch", b.toString())));
+            for (uint256 k = 0; k < size; k++) {
+                id++;
+                assertEq(tokenContract.ownerOf(id), creator);
+                assertEq(tokenContract.tokenURI(id), string(abi.encodePacked("batch", b.toString(), "/", k.toString())));
+            }
+            if (b % 3 == 0) {
+                tokenContract.mint(address(this), "single");
+                id++;
+                assertEq(tokenContract.ownerOf(id), address(this));
+                assertEq(tokenContract.tokenURI(id), "single");
+            }
+        }
+        // re-check everything after all batches exist (lookup across the full sorted array)
+        uint256 check = 0;
+        for (uint256 b = 0; b < numBatches; b++) {
+            uint256 size = 2 + (uint256(keccak256(abi.encode(seed, b))) % 5);
+            for (uint256 k = 0; k < size; k++) {
+                check++;
+                assertEq(tokenContract.ownerOf(check), address(uint160(1000 + b)));
+                assertEq(
+                    tokenContract.tokenURI(check), string(abi.encodePacked("batch", b.toString(), "/", k.toString()))
+                );
+            }
+            if (b % 3 == 0) {
+                check++;
+                assertEq(tokenContract.tokenURI(check), "single");
+            }
+        }
+        assertEq(check, id);
+        vm.expectRevert();
+        tokenContract.ownerOf(id + 1);
+    }
+
+    /// @notice #70 - lookup gas stays flat-ish as batch count grows
+    function test_batchLookup_gas() public {
+        for (uint256 b = 0; b < 100; b++) {
+            tokenContract.batchMint(
+                address(this), 2, "https://arweave.net/some-long-base-uri-to-make-strings-multi-slot"
+            );
+        }
+        uint256 g = gasleft();
+        tokenContract.ownerOf(199);
+        uint256 ownerGas = g - gasleft();
+        g = gasleft();
+        tokenContract.tokenURI(199);
+        uint256 uriGas = g - gasleft();
+        emit log_named_uint("ownerOf gas (last of 100 batches)", ownerGas);
+        emit log_named_uint("tokenURI gas (last of 100 batches)", uriGas);
+        // v4.1.2 linear scan: ~501k (ownerOf) / ~593k (tokenURI) for this setup
+        assertLt(ownerGas, 100_000);
+        assertLt(uriGas, 150_000);
+    }
 }

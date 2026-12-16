@@ -667,23 +667,46 @@ abstract contract ERC7160TLBase is
     // Internal Functions
     /////////////////////////////////////////////////////////////////////
 
-    /// @notice Function to get batch mint info
-    /// @param tokenId Token id to look up for batch mint info
-    /// @return adress The token owner
-    /// @return string The uri for the tokenId
-    function _getBatchInfo(uint256 tokenId) internal view returns (address, string memory) {
-        uint256 i = 0;
-        for (i; i < _batchMints.length; i++) {
-            if (tokenId >= _batchMints[i].fromTokenId && tokenId <= _batchMints[i].toTokenId) {
-                break;
+    /// @notice Function to find the batch mint containing a token id (#70)
+    /// @dev Batch mints are pushed with increasing, non-overlapping token id ranges, so the array is sorted
+    ///      and can be binary searched. Uses a storage pointer so the base uri string is never loaded.
+    /// @param tokenId The token id to look up
+    /// @return found Whether the token id is in a batch mint
+    /// @return index The index of the batch mint in the batch mints array
+    function _findBatchMint(uint256 tokenId) internal view returns (bool found, uint256 index) {
+        uint256 low = 0;
+        uint256 high = _batchMints.length;
+        while (low < high) {
+            uint256 mid = (low + high) / 2;
+            BatchMint storage batch = _batchMints[mid];
+            if (tokenId < batch.fromTokenId) {
+                high = mid;
+            } else if (tokenId > batch.toTokenId) {
+                low = mid + 1;
+            } else {
+                return (true, mid);
             }
         }
-        if (i >= _batchMints.length) {
-            return (address(0), "");
+    }
+
+    /// @notice Function to get the uri for a token in a batch mint
+    /// @param tokenId The token id to look up
+    /// @return uri The uri, or an empty string if the token isn't in a batch mint
+    function _getBatchUri(uint256 tokenId) internal view returns (string memory uri) {
+        (bool found, uint256 i) = _findBatchMint(tokenId);
+        if (found) {
+            BatchMint storage batch = _batchMints[i];
+            uri = string(abi.encodePacked(batch.baseUri, "/", (tokenId - batch.fromTokenId).toString()));
         }
-        string memory tokenUri =
-            string(abi.encodePacked(_batchMints[i].baseUri, "/", (tokenId - _batchMints[i].fromTokenId).toString()));
-        return (_batchMints[i].creator, tokenUri);
+    }
+
+    /// @notice Function to get the creator (initial owner) of a token in a batch mint
+    /// @dev Does not load the base uri string
+    /// @param tokenId The token id to look up
+    /// @return The batch mint creator, or the zero address if the token isn't in a batch mint
+    function _getBatchOwner(uint256 tokenId) internal view returns (address) {
+        (bool found, uint256 i) = _findBatchMint(tokenId);
+        return found ? _batchMints[i].creator : address(0);
     }
 
     /// @notice Function to override { ERC721Upgradeable._ownerOf } to allow for batch minting
@@ -696,7 +719,7 @@ abstract contract ERC7160TLBase is
                 address owner = ERC721Upgradeable._ownerOf(tokenId);
                 if (owner == address(0)) {
                     // see if can find token in a batch mint
-                    (owner,) = _getBatchInfo(tokenId);
+                    owner = _getBatchOwner(tokenId);
                 }
                 return owner;
             } else {
@@ -709,7 +732,7 @@ abstract contract ERC7160TLBase is
     function _getMintedMetadataUri(uint256 tokenId) internal view returns (string memory uri) {
         uri = _tokenUris[tokenId];
         if (bytes(uri).length == 0) {
-            (, uri) = _getBatchInfo(tokenId);
+            uri = _getBatchUri(tokenId);
         }
     }
 

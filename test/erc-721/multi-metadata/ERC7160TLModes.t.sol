@@ -121,4 +121,20 @@ contract ERC7160TLModesTest is Test {
             assertEq(c.totalSupply(), 2);
         }
     }
+
+    /// @notice #70 - batch lookups in per-token mode
+    function test_batchLookup_perToken() public {
+        for (uint256 b = 0; b < 20; b++) {
+            perToken.batchMint(address(uint160(100 + b)), 3, "batch");
+            perToken.mint(address(this), "single");
+        }
+        for (uint256 b = 0; b < 20; b++) {
+            uint256 first = b * 4 + 1;
+            for (uint256 k = 0; k < 3; k++) {
+                assertEq(perToken.ownerOf(first + k), address(uint160(100 + b)));
+                assertEq(perToken.tokenURI(first + k), string(abi.encodePacked("batch/", vm.toString(k))));
+            }
+            assertEq(perToken.tokenURI(first + 3), "single");
+        }
+    }
 }
