@@ -101,7 +101,8 @@ contract ERC7160TLSharedTest is Test {
     /////////////////////////////////////////////////////////////////////
 
     function test_editions_sharedUris_beforeAndAfterMint() public {
-        // shared uris can be added before anything is minted (no event without tokens)
+        // shared uris can be added before anything is minted (no event without tokens).
+        // They cover no tokens, since none existed yet.
         vm.recordLogs();
         c.addTokenUris(_strs("e0", "e1"));
         Vm.Log[] memory logs = vm.getRecordedLogs();
@@ -125,29 +126,37 @@ contract ERC7160TLSharedTest is Test {
 
         string[6] memory mints = ["e0", "batch/0", "batch/1", "air/0", "air/1", "ext"];
         for (uint256 id = 1; id <= 6; id++) {
-            string[] memory expected = new string[](4);
+            string[] memory expected = new string[](2);
             expected[0] = mints[id - 1];
-            expected[1] = "e0";
-            expected[2] = "e1";
-            expected[3] = "e2";
+            expected[1] = "e2";
             _assertUris(id, expected);
             assertEq(c.tokenURI(id), mints[id - 1]);
         }
 
-        // float -> latest shared uri for every token, including future mints
+        // float -> latest shared uri for tokens that existed when it was added
         c.setUnpinnedFloatState(true);
         c.mint(address(this), "late");
-        for (uint256 id = 1; id <= 7; id++) {
+        for (uint256 id = 1; id <= 6; id++) {
             assertEq(c.tokenURI(id), "e2");
             (uint256 index,,) = c.tokenURIs(id);
-            assertEq(index, 3);
+            assertEq(index, 1);
         }
+        // token 7 was minted after e2, so it only has its mint uri
+        assertEq(c.tokenURI(7), "late");
+        (uint256 lateIndex,,) = c.tokenURIs(7);
+        assertEq(lateIndex, 0);
+        string[] memory lateExpected = new string[](1);
+        lateExpected[0] = "late";
+        _assertUris(7, lateExpected);
 
-        // pin a shared uri
-        c.pinTokenURI(7, 1);
-        assertEq(c.tokenURI(7), "e0");
+        // pin the mint uri
+        c.pinTokenURI(7, 0);
+        assertEq(c.tokenURI(7), "late");
         c.addTokenUris(_strs("e3"));
-        assertEq(c.tokenURI(7), "e0");
+        assertEq(c.tokenURI(7), "late");
+        // once unpinned, token 7 floats to e3, which was added after it was minted
+        c.unpinTokenURI(7);
+        assertEq(c.tokenURI(7), "e3");
         assertEq(c.tokenURI(6), "e3");
     }
 
@@ -172,7 +181,7 @@ contract ERC7160TLSharedTest is Test {
         vm.expectRevert(ERC7160TL.NotOwnerAdminOrMintContract.selector);
         c.addCollectionUri("x");
         vm.expectRevert(ERC7160TL.NotOwnerAdminOrMintContract.selector);
-        c.addTokenUris(_ids(1), "x");
+        c.addTokenUris(1, _strs("x"));
         vm.stopPrank();
 
         // approved mint contract + admin can add
@@ -180,14 +189,14 @@ contract ERC7160TLSharedTest is Test {
         vm.startPrank(user);
         c.addTokenUris(_strs("x"));
         c.addCollectionUri("x");
-        c.addTokenUris(_ids(1), "x");
+        c.addTokenUris(1, _strs("x"));
         vm.stopPrank();
         c.setApprovedMintContracts(users, false);
         c.setRole(c.ADMIN_ROLE(), users, true);
         vm.startPrank(user);
         c.addTokenUris(_strs("y"));
         c.addCollectionUri("y");
-        c.addTokenUris(_ids(1), "y");
+        c.addTokenUris(1, _strs("y"));
         vm.stopPrank();
         assertEq(_uris(1).length, 7);
     }
@@ -204,44 +213,49 @@ contract ERC7160TLSharedTest is Test {
         vm.expectEmit(true, true, true, true);
         emit BatchMetadataUpdate(1, 4);
         c.addCollectionUri("ar://folder");
-        c.mint(address(this), "m5"); // future tokens are covered too
-        for (uint256 id = 1; id <= 5; id++) {
+        c.mint(address(this), "m5"); // minted after the folder entry, so not covered
+        for (uint256 id = 1; id <= 4; id++) {
             assertEq(_uris(id)[1], _folder("ar://folder", id));
         }
+        assertEq(_uris(5).length, 1);
         c.setUnpinnedFloatState(true);
-        assertEq(c.tokenURI(5), "ar://folder/5");
+        assertEq(c.tokenURI(4), "ar://folder/4");
+        assertEq(c.tokenURI(5), "m5");
     }
 
     /////////////////////////////////////////////////////////////////////
     // SET / RANGE coverage
     /////////////////////////////////////////////////////////////////////
 
-    function test_set_coverage_acrossBitmapWords() public {
+    function test_nonConsecutive_ownEntryPerPosition() public {
         c.batchMint(address(this), 600, "b");
         uint256[] memory ids = _ids(513, 1, 300);
-        vm.expectEmit(true, true, true, true);
-        emit SharedUriAdded(0, 2, true);
-        for (uint256 i = 0; i < 3; i++) {
-            vm.expectEmit(true, true, true, true);
-            emit MetadataUpdate(ids[i]);
-        }
+        vm.recordLogs();
         c.addTokenUris(ids, "set");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 updates = 0;
+        for (uint256 i = 0; i < logs.length; i++) {
+            assertTrue(logs[i].topics[0] != SharedUriAdded.selector);
+            if (logs[i].topics[0] == MetadataUpdate.selector) updates++;
+        }
+        assertEq(updates, 3);
+        assertEq(_uris(513)[1], "set/0");
         assertEq(_uris(1)[1], "set/1");
-        assertEq(_uris(300)[1], "set/300");
-        assertEq(_uris(513)[1], "set/513");
+        assertEq(_uris(300)[1], "set/2");
         assertEq(_uris(2).length, 1);
         assertEq(_uris(256).length, 1);
         assertEq(_uris(512).length, 1);
         assertEq(_uris(514).length, 1);
     }
 
-    function test_set_duplicateIds_coverOnce() public {
+    function test_duplicateIds_ownEntryPerPosition() public {
         c.batchMint(address(this), 5, "b");
         c.addTokenUris(_ids(3, 3, 5), "set");
         string[] memory u = _uris(3);
-        assertEq(u.length, 2);
-        assertEq(u[1], "set/3");
-        assertEq(_uris(5)[1], "set/5");
+        assertEq(u.length, 3);
+        assertEq(u[1], "set/0");
+        assertEq(u[2], "set/1");
+        assertEq(_uris(5)[1], "set/2");
         assertEq(_uris(4).length, 1);
     }
 
@@ -252,7 +266,7 @@ contract ERC7160TLSharedTest is Test {
             ids[i] = 4 + i; // 4..7
         }
         vm.expectEmit(true, true, true, true);
-        emit SharedUriAdded(0, 1, true);
+        emit SharedUriAdded(0, 1, false);
         vm.expectEmit(true, true, true, true);
         emit BatchMetadataUpdate(4, 7);
         c.addTokenUris(ids, "range");
@@ -260,7 +274,7 @@ contract ERC7160TLSharedTest is Test {
             string[] memory u = _uris(id);
             if (id >= 4 && id <= 7) {
                 assertEq(u.length, 2);
-                assertEq(u[1], _folder("range", id));
+                assertEq(u[1], _folder("range", id - 4));
             } else {
                 assertEq(u.length, 1);
             }
@@ -274,7 +288,7 @@ contract ERC7160TLSharedTest is Test {
         vm.expectRevert(ERC7160TL.NoTokensSpecified.selector);
         c.addTokenUris(new uint256[](0), "x");
         vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
-        c.addTokenUris(_ids(1), "");
+        c.addTokenUris(1, _strs(""));
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -284,18 +298,18 @@ contract ERC7160TLSharedTest is Test {
     function test_mixedOrdering_explicit() public {
         c.mint(address(this), "m1"); // 1
         c.mint(address(this), "m2"); // 2
-        c.addTokenUris(_ids(1), "own1a"); //            token 1: own
+        c.addTokenUris(1, _strs("own1a")); //            token 1: own
         c.addTokenUris(_strs("all0")); //               shared 0: ALL
-        c.addTokenUris(_ids(2), "own2a"); //            token 2: own
-        c.addTokenUris(_ids(1, 2), "range"); //         shared 1: RANGE 1-2 (folder)
-        c.addTokenUris(_ids(1), "own1b"); //            token 1: own
+        c.addTokenUris(2, _strs("own2a")); //            token 2: own
+        c.addTokenUris(_ids(1, 2), "range"); //         shared 1: RANGE 1-2 (folder index)
+        c.addTokenUris(1, _strs("own1b")); //            token 1: own
         c.addCollectionUri("col"); //                   shared 2: ALL folder
 
         string[] memory e1 = new string[](6);
         e1[0] = "m1";
         e1[1] = "own1a";
         e1[2] = "all0";
-        e1[3] = "range/1";
+        e1[3] = "range/0";
         e1[4] = "own1b";
         e1[5] = "col/1";
         _assertUris(1, e1);
@@ -304,7 +318,7 @@ contract ERC7160TLSharedTest is Test {
         e2[0] = "m2";
         e2[1] = "all0";
         e2[2] = "own2a";
-        e2[3] = "range/2";
+        e2[3] = "range/1";
         e2[4] = "col/2";
         _assertUris(2, e2);
 
@@ -315,18 +329,18 @@ contract ERC7160TLSharedTest is Test {
         c.pinTokenURI(2, 2);
 
         // more appends of every kind
-        c.addTokenUris(_ids(2), "own2b");
+        c.addTokenUris(2, _strs("own2b"));
         c.addTokenUris(_strs("all1"));
-        c.addTokenUris(_ids(1), "own1c");
+        c.addTokenUris(1, _strs("own1c"));
 
         (uint256 index, string[] memory u, bool pinned) = c.tokenURIs(1);
         assertTrue(pinned);
         assertEq(index, 3);
-        assertEq(u[3], "range/1");
+        assertEq(u[3], "range/0");
         assertEq(u.length, 8);
         assertEq(u[6], "all1");
         assertEq(u[7], "own1c");
-        assertEq(c.tokenURI(1), "range/1");
+        assertEq(c.tokenURI(1), "range/0");
 
         (index, u, pinned) = c.tokenURIs(2);
         assertEq(index, 2);
@@ -354,17 +368,17 @@ contract ERC7160TLSharedTest is Test {
     function test_pin_invalidIndex() public {
         c.mint(address(this), "m1");
         c.mint(address(this), "m2");
-        c.addTokenUris(_ids(2), "own2");
-        c.addTokenUris(_ids(1, 2, 2), "set"); // SET covering 1, 2
-        c.addTokenUris(_ids(2, 2), "set2"); // SET covering only 2
+        c.addTokenUris(2, _strs("own2"));
+        c.addTokenUris(_ids(1, 2, 2), "set"); // own entries: 1 -> set/0, 2 -> set/1 and set/2
+        c.addTokenUris(_ids(2, 2), "set2"); // own entries: 2 -> set2/0 and set2/1
         assertEq(_uris(1).length, 2);
         c.pinTokenURI(1, 1);
         vm.expectRevert(ERC7160TL.InvalidTokenURIIndex.selector);
         c.pinTokenURI(1, 2);
         c.pinTokenURI(2, 3);
-        assertEq(c.tokenURI(2), "set2/2");
+        assertEq(c.tokenURI(2), "set/2"); // index 3
         vm.expectRevert(ERC7160TL.InvalidTokenURIIndex.selector);
-        c.pinTokenURI(2, 4);
+        c.pinTokenURI(2, 6); // token 2 has indices 0..5
     }
 
     /// @dev Random sequence of own / SET / RANGE / ALL / ALL-folder appends checked against a simple model:
@@ -398,9 +412,9 @@ contract ERC7160TLSharedTest is Test {
             if (kind == 0) {
                 uint256 t = 1 + ((r >> 8) % 5);
                 c.addTokenUris(_ids(t), u);
-                model[t][counts[t]++] = u;
+                model[t][counts[t]++] = string(abi.encodePacked(u, "/0"));
             } else if (kind == 1 || kind == 2) {
-                // SET or RANGE (contract picks RANGE when ids are consecutive)
+                // consecutive ascending ids -> RANGE (folder index); otherwise one own entry per position
                 uint256 n;
                 uint256[] memory tmp = new uint256[](5);
                 if (kind == 1) {
@@ -418,7 +432,7 @@ contract ERC7160TLSharedTest is Test {
                 uint256[] memory ids = new uint256[](n);
                 for (uint256 i = 0; i < n; i++) {
                     ids[i] = tmp[i];
-                    model[tmp[i]][counts[tmp[i]]++] = _folder(u, tmp[i]);
+                    model[tmp[i]][counts[tmp[i]]++] = _folder(u, i); // folder index
                 }
                 c.addTokenUris(ids, u);
             } else if (kind == 3) {
@@ -468,11 +482,11 @@ contract ERC7160TLSharedTest is Test {
     function _setupForUpdates() internal {
         c.mint(address(this), "m1"); // 1
         c.batchMint(address(this), 2, "b"); // 2, 3
-        c.addTokenUris(_ids(1), "own1"); //        1: [m1, own1]
+        c.addTokenUris(1, _strs("own1")); //        1: [m1, own1]
         c.addTokenUris(_strs("all0")); //          all: + all0
-        c.addTokenUris(_ids(1), "own1b"); //       1: + own1b
-        c.addTokenUris(_ids(2, 3), "range"); //    2,3: + range/x
-        c.addTokenUris(_ids(1, 3), "set"); //      1,3: + set/x
+        c.addTokenUris(1, _strs("own1b")); //       1: + own1b
+        c.addTokenUris(_ids(2, 3), "range"); //    2,3: + range/(x - 2)
+        c.addTokenUris(_ids(1, 3), "set"); //      1,3: own entries set/0, set/1
     }
 
     function test_updateTokenUri_ownEntries() public {
@@ -499,8 +513,9 @@ contract ERC7160TLSharedTest is Test {
         _setupForUpdates();
         vm.expectRevert(ERC7160TL.CannotUpdateSharedURI.selector);
         c.updateTokenUri(1, 2, "x"); // all0
-        vm.expectRevert(ERC7160TL.CannotUpdateSharedURI.selector);
-        c.updateTokenUri(1, 4, "x"); // set/1
+        // (1, 3) is not consecutive, so "set" is an own entry of token 1 and can be updated
+        c.updateTokenUri(1, 4, "set-fixed");
+        assertEq(_uris(1)[4], "set-fixed");
         vm.expectRevert(ERC7160TL.CannotUpdateSharedURI.selector);
         c.updateTokenUri(2, 2, "x"); // range/2
         vm.expectRevert(ERC7160TL.InvalidTokenURIIndex.selector);
@@ -515,7 +530,7 @@ contract ERC7160TLSharedTest is Test {
 
     function test_updateSharedUri_eventsAndScope() public {
         _setupForUpdates();
-        c.pinTokenURI(3, 3); // set/3
+        c.pinTokenURI(3, 3); // set/1 (own entry)
         // ALL -> whole collection
         vm.expectEmit(true, true, true, true);
         emit BatchMetadataUpdate(1, 3);
@@ -524,16 +539,15 @@ contract ERC7160TLSharedTest is Test {
         vm.expectEmit(true, true, true, true);
         emit BatchMetadataUpdate(2, 3);
         c.updateSharedUri(1, "range-fixed");
-        // SET -> whole collection (sets aren't enumerable cheaply)
-        vm.expectEmit(true, true, true, true);
-        emit BatchMetadataUpdate(1, 3);
+        // only two shared entries exist (the non-consecutive (1, 3) call wrote own entries)
+        vm.expectRevert(ERC7160TL.SharedURIDoesntExist.selector);
         c.updateSharedUri(2, "set-fixed");
 
         assertEq(_uris(1)[2], "all0-fixed");
-        assertEq(_uris(2)[2], "range-fixed/2");
-        assertEq(_uris(3)[2], "range-fixed/3");
-        assertEq(c.tokenURI(3), "set-fixed/3");
-        assertEq(_uris(1)[4], "set-fixed/1");
+        assertEq(_uris(2)[2], "range-fixed/0");
+        assertEq(_uris(3)[2], "range-fixed/1");
+        assertEq(c.tokenURI(3), "set/1");
+        assertEq(_uris(1)[4], "set/0");
         assertEq(_uris(2).length, 3); // coverage unchanged
 
         vm.expectRevert(ERC7160TL.SharedURIDoesntExist.selector);
@@ -592,13 +606,13 @@ contract ERC7160TLSharedTest is Test {
         c.mint(address(this), "m2");
         uint256 max = c.MAX_TOKEN_URIS();
         for (uint256 i = 0; i < max; i++) {
-            c.addTokenUris(_ids(1), "x");
+            c.addTokenUris(1, _strs("x"));
         }
         assertEq(_uris(1).length, max + 1);
         vm.expectRevert(ERC7160TL.TooManyTokenURIs.selector);
-        c.addTokenUris(_ids(1), "x");
+        c.addTokenUris(1, _strs("x"));
         // other tokens and shared entries are unaffected
-        c.addTokenUris(_ids(2), "y");
+        c.addTokenUris(2, _strs("y"));
         c.addTokenUris(_strs("all"));
         assertEq(_uris(1).length, max + 2);
         c.pinTokenURI(1, max);
@@ -627,7 +641,7 @@ contract ERC7160TLSharedTest is Test {
         vm.expectRevert(ERC7160TL.TooManySharedURIs.selector);
         c.addTokenUris(_ids(1, 2), "x");
         // own entries still work
-        c.addTokenUris(_ids(1), "own");
+        c.addTokenUris(1, _strs("own"));
         c.setUnpinnedFloatState(true);
         assertEq(c.tokenURI(1), "own");
         assertEq(c.tokenURI(2), "s");
@@ -722,7 +736,7 @@ contract ERC7160TLSharedTest is Test {
         e[4] = "batch2";
         e[5] = "batch3";
         e[6] = "batch4";
-        e[7] = "range/1";
+        e[7] = "range/0";
         e[8] = "own5";
         e[9] = "own6";
         e[10] = "col/1";
@@ -732,12 +746,12 @@ contract ERC7160TLSharedTest is Test {
         // pin a batch-own entry and a later own entry
         c.pinTokenURI(1, 4);
         assertEq(c.tokenURI(1), "batch2");
-        c.pinTokenURI(2, 2); // range/2
+        c.pinTokenURI(2, 2); // range/1
 
         // later appends of every kind
         c.addTokenUris(1, _five());
         c.addTokenUris(_strs("all1"));
-        c.addTokenUris(_ids(1), "ownLater");
+        c.addTokenUris(1, _strs("ownLater"));
 
         (uint256 index, string[] memory u, bool pinned) = c.tokenURIs(1);
         assertTrue(pinned);
@@ -749,7 +763,7 @@ contract ERC7160TLSharedTest is Test {
         assertEq(u[16], "all1");
         assertEq(u[17], "ownLater");
         assertEq(c.tokenURI(1), "batch2");
-        assertEq(c.tokenURI(2), "range/2");
+        assertEq(c.tokenURI(2), "range/1");
 
         // update one of the batch's own entries in place
         c.updateTokenUri(1, 5, "batch3-fixed");
@@ -781,7 +795,7 @@ contract ERC7160TLSharedTest is Test {
         c.addTokenUris(1, _strs("b"));
         // single-id path hits the same cap
         vm.expectRevert(ERC7160TL.TooManyTokenURIs.selector);
-        c.addTokenUris(_ids(1), "b");
+        c.addTokenUris(1, _strs("b"));
         string[] memory whole = new string[](max + 1);
         for (uint256 i = 0; i <= max; i++) {
             whole[i] = "x";
@@ -808,7 +822,7 @@ contract ERC7160TLSharedTest is Test {
         vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
         c.addTokenUris(1, _five());
         vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
-        c.addTokenUris(_ids(1), "x");
+        c.addTokenUris(1, _strs("x"));
     }
 
     function test_batchOwn_accessControl(address user) public {
@@ -834,5 +848,171 @@ contract ERC7160TLSharedTest is Test {
 
         c.addTokenUris(1, _five());
         assertEq(_uris(1).length, 16);
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // collection-wide entries only cover tokens that existed when added
+    /////////////////////////////////////////////////////////////////////
+
+    function test_collectionEntries_beforeAnyMint_coverNoTokens() public {
+        assertEq(c.totalMinted(), 0);
+        c.addCollectionUri("col");
+        c.addTokenUris(_strs("all"));
+        c.mint(address(this), "m1");
+        c.batchMint(address(this), 2, "b");
+        for (uint256 id = 1; id <= 3; id++) {
+            assertEq(_uris(id).length, 1);
+        }
+        c.setUnpinnedFloatState(true);
+        assertEq(c.tokenURI(1), "m1");
+        (uint256 index,,) = c.tokenURIs(2);
+        assertEq(index, 0);
+    }
+
+    function test_collectionEntries_coverOnlyTokensMintedAtAddition() public {
+        c.mint(address(this), "m1"); // 1
+        c.addTokenUris(_strs("a1"));
+        c.addCollectionUri("c1");
+        c.batchMint(address(this), 2, "b"); // 2, 3
+        c.addCollectionUri("c2");
+        c.mint(address(this), "m4"); // 4
+
+        // token 1 existed for a1, c1 and c2
+        string[] memory e1 = new string[](4);
+        e1[0] = "m1";
+        e1[1] = "a1";
+        e1[2] = "c1/1";
+        e1[3] = "c2/1";
+        _assertUris(1, e1);
+        // tokens 2 and 3 existed only for c2
+        for (uint256 id = 2; id <= 3; id++) {
+            string[] memory u = _uris(id);
+            assertEq(u.length, 2);
+            assertEq(u[1], _folder("c2", id));
+        }
+        // token 4 was minted after every collection entry
+        assertEq(_uris(4).length, 1);
+    }
+
+    function test_collectionEntries_burnedTokensStillCountAsMinted() public {
+        c.mint(address(this), "m1");
+        c.mint(address(this), "m2");
+        c.burn(2);
+        // snapshot uses totalMinted (highest minted id), not totalSupply
+        c.addCollectionUri("c");
+        assertEq(_uris(1)[1], "c/1");
+        c.mint(address(this), "m3");
+        assertEq(_uris(3).length, 1);
+    }
+
+    function test_float_preAndPostMintCollectionEntries() public {
+        c.addTokenUris(_strs("pre"));
+        c.mint(address(this), "m1");
+        c.setUnpinnedFloatState(true);
+        // only a pre-mint collection entry exists -> mint uri
+        assertEq(c.tokenURI(1), "m1");
+
+        c.addCollectionUri("post");
+        assertEq(c.tokenURI(1), "post/1");
+        (uint256 index,,) = c.tokenURIs(1);
+        assertEq(index, 1);
+
+        // a token minted after "post" floats to its mint uri
+        c.mint(address(this), "m2");
+        assertEq(c.tokenURI(2), "m2");
+        (index,,) = c.tokenURIs(2);
+        assertEq(index, 0);
+
+        // an own entry added after mint is shown when floating
+        c.addTokenUris(2, _strs("own2"));
+        assertEq(c.tokenURI(2), "own2");
+
+        // pinning a pre-mint collection entry is not possible for token 2 (not in its list)
+        vm.expectRevert(ERC7160TL.InvalidTokenURIIndex.selector);
+        c.pinTokenURI(2, 1 + 1);
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // addTokenUris(uint256[], string): 4.1.2 folder-index naming
+    /////////////////////////////////////////////////////////////////////
+
+    function test_addTokenUris_singleId_isBaseUriSlashZero() public {
+        c.mint(address(this), "m1");
+        vm.expectEmit(true, true, true, true);
+        emit MetadataUpdate(1);
+        c.addTokenUris(_ids(1), "single");
+        string[] memory u = _uris(1);
+        assertEq(u.length, 2);
+        assertEq(u[1], "single/0");
+        // stored as an own entry, so it can be updated with updateTokenUri
+        c.updateTokenUri(1, 1, "changed");
+        assertEq(_uris(1)[1], "changed");
+    }
+
+    function test_addTokenUris_consecutiveIds_folderIndex() public {
+        c.batchMint(address(this), 10, "b"); // 1..10
+        uint256[] memory ids = new uint256[](4);
+        for (uint256 i = 0; i < 4; i++) {
+            ids[i] = 5 + i; // 5..8
+        }
+        vm.expectEmit(true, true, true, true);
+        emit SharedUriAdded(0, 1, false);
+        vm.expectEmit(true, true, true, true);
+        emit BatchMetadataUpdate(5, 8);
+        c.addTokenUris(ids, "folder");
+        for (uint256 id = 1; id <= 10; id++) {
+            string[] memory u = _uris(id);
+            if (id >= 5 && id <= 8) {
+                assertEq(u.length, 2);
+                assertEq(u[1], _folder("folder", id - 5));
+            } else {
+                assertEq(u.length, 1);
+            }
+        }
+    }
+
+    function test_addTokenUris_nonConsecutiveIds_folderIndex() public {
+        c.batchMint(address(this), 10, "b");
+        uint256[] memory ids = _ids(9, 2, 6);
+        vm.recordLogs();
+        c.addTokenUris(ids, "folder");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; i++) {
+            assertTrue(logs[i].topics[0] != SharedUriAdded.selector);
+        }
+        assertEq(_uris(9)[1], "folder/0");
+        assertEq(_uris(2)[1], "folder/1");
+        assertEq(_uris(6)[1], "folder/2");
+        assertEq(_uris(3).length, 1);
+
+        // descending consecutive ids are not a range either
+        c.addTokenUris(_ids(4, 3), "desc");
+        assertEq(_uris(4)[1], "desc/0");
+        assertEq(_uris(3)[1], "desc/1");
+    }
+
+    function test_addTokenUris_sameIndexNamingFromMintContract() public {
+        c.batchMint(address(this), 5, "b");
+        address[] memory minters = new address[](1);
+        minters[0] = address(0xBEEF);
+        c.setApprovedMintContracts(minters, true);
+        vm.prank(address(0xBEEF));
+        c.addTokenUris(_ids(2, 3, 4), "m");
+        assertEq(_uris(2)[1], "m/0");
+        assertEq(_uris(3)[1], "m/1");
+        assertEq(_uris(4)[1], "m/2");
+    }
+
+    function test_addCollectionUri_stillAppendsTokenId() public {
+        c.batchMint(address(this), 3, "b");
+        c.addCollectionUri("col");
+        for (uint256 id = 1; id <= 3; id++) {
+            assertEq(_uris(id)[1], _folder("col", id));
+        }
+    }
+
+    function test_caps_unchanged() public view {
+        assertEq(c.MAX_SHARED_URIS(), 500);
+        assertEq(c.MAX_TOKEN_URIS(), 500);
     }
 }

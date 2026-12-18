@@ -39,8 +39,9 @@ Our core ERC-1155 creator contract.
 Our implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160). This brings multiple pieces of metadata to NFTs and allows token holders to pin or unpin metadata as they please. Only the contract owner/admin (or approved mint contracts) can add metadata.
 
 As of 4.2.0 there is a single ERC-7160 contract (ERC7160TLEditions was folded into it). A token's uri list is its mint uri (index 0), followed by its own entries and every shared entry that covers it, in the order they were added:
-- `addTokenUris(uint256[] tokenIds, string uri)` with one token id adds an own entry for that token (uri used as-is). With many token ids it adds one shared folder entry, so each token resolves to uri/tokenId (consecutive ids are stored as a range, others as a bitmap).
+- `addTokenUris(uint256[] tokenIds, string uri)` keeps the 4.1.2 folder naming: the token at position i in `tokenIds` gets uri/i. One token id adds an own entry `uri/0`. Consecutive ascending ids are stored as one shared range entry; any other order, or repeated ids, adds an own entry uri/i to each token.
 - `addTokenUris(string[] uris)` adds collection-wide shared uris (the old editions behavior), and `addCollectionUri(string baseUri)` adds a collection-wide folder (baseUri/tokenId).
+- Collection-wide entries only apply to tokens that existed when they were added. Tokens minted later don't see them, including when floating.
 - `updateTokenUri(tokenId, index, newUri)` updates index 0 or one of the token's own entries; `updateSharedUri(entryId, newUri)` updates a shared entry (ids are emitted in `SharedUriAdded`).
 - `addTokenUris(uint256 tokenId, string[] uris)` appends several uris, as-is, as own entries of one token in a single transaction, and emits one `MetadataUpdate`.
 - Everything is append-only, so indices never shift and pins always point at the same entry. Caps: 500 own entries per token and 500 shared entries.

@@ -38,7 +38,7 @@ contract ERC7160TLTest is Test {
     event CreatorStory(uint256 indexed tokenId, address indexed creatorAddress, string creatorName, string story);
     event Story(uint256 indexed tokenId, address indexed collectorAddress, string collectorName, string story);
 
-    /// @dev v4.2.0 addTokenUris semantics: one id -> own entry (uri as-is); many ids -> shared folder entry (uri/tokenId)
+    /// @dev addTokenUris(uint256[], string) semantics (same as 4.1.2): the token at position i gets baseUri/i
     function _expectedAddUris(uint256[] memory tokenIds, string memory baseUri)
         internal
         pure
@@ -46,8 +46,7 @@ contract ERC7160TLTest is Test {
     {
         expected = new string[](tokenIds.length);
         for (uint256 i = 0; i < tokenIds.length; i++) {
-            expected[i] =
-                tokenIds.length == 1 ? baseUri : string(abi.encodePacked(baseUri, "/", tokenIds[i].toString()));
+            expected[i] = string(abi.encodePacked(baseUri, "/", i.toString()));
         }
     }
 
@@ -1964,9 +1963,9 @@ contract ERC7160TLTest is Test {
         // check tokenUris
         string[] memory expectedUris = new string[](4);
         expectedUris[0] = "uri1";
-        expectedUris[1] = "uri2";
-        expectedUris[2] = "uri2";
-        expectedUris[3] = "uri2";
+        expectedUris[1] = "uri2/0";
+        expectedUris[2] = "uri2/0";
+        expectedUris[3] = "uri2/0";
 
         (uint256 index, string[] memory rUris, bool isPinned) = tokenContract.tokenURIs(1);
         assertEq(index, 0);
@@ -2752,15 +2751,10 @@ contract ERC7160TLTest is Test {
         // token uri
         assert(keccak256(bytes(tokenContract.tokenURI(1))) == keccak256(bytes("uri")));
 
-        // add token uris
-        // v4.2.0: repeating one id in a single call is a SET entry, so add each uri as its own entry instead
-        uint256[] memory single = new uint256[](1);
-        single[0] = 1;
-        for (uint256 i = 0; i < numUris; i++) {
-            vm.expectEmit(true, true, true, true);
-            emit MetadataUpdate(1);
-            tokenContract.addTokenUris(single, newUris[i]);
-        }
+        // add token uris (a repeated id gets one own entry per position: baseUri/i)
+        vm.expectEmit(true, true, true, true);
+        emit MetadataUpdate(1);
+        tokenContract.addTokenUris(tokenIds, baseUri);
 
         // get token uris and check
         uint256 index;

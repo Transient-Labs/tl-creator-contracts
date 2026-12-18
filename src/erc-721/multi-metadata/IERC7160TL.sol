@@ -19,15 +19,15 @@ interface IERC7160TL {
     // Functions
     /////////////////////////////////////////////////////////////////////
 
-    /// @notice Function to add a uri to one token, or a folder uri shared by many tokens
-    /// @dev One token id: appends an own entry to that token, used as-is.
-    ///      Many token ids: appends ONE shared entry with appendId, so each token resolves to uri/tokenId (folder).
-    ///      Consecutive ascending token ids are stored as a RANGE, anything else as a SET bitmap.
-    ///      For many token ids, each id only has to have been minted (0 < id <= totalMinted); burned ids don't revert.
-    /// @dev No trailing slash on the uri when passing many token ids
+    /// @notice Function to add token uris from a folder
+    /// @dev The token at position i in `tokenIds` gets the uri uri/i (its folder index), as in 4.1.2.
+    ///      One token id: appends an own entry `uri/0` to that token.
+    ///      Consecutive ascending token ids: appends ONE shared RANGE entry, so each token resolves to
+    ///      uri/(tokenId - first). Any other order, or repeated ids: appends an own entry `uri/i` to each token.
+    /// @dev No trailing slash on the uri
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @param tokenIds Array of token ids that get metadata added to them
-    /// @param uri The uri (one token) or folder base uri (many tokens)
+    /// @param uri The base uri of a folder of metadata; file names start at 0 and follow the order of `tokenIds`
     function addTokenUris(uint256[] calldata tokenIds, string calldata uri) external;
 
     /// @notice Function to add several uris to a single token in one transaction
@@ -38,12 +38,14 @@ interface IERC7160TL {
     function addTokenUris(uint256 tokenId, string[] calldata uris) external;
 
     /// @notice Function to add uris shared by every token (collection-wide, e.g. editions)
-    /// @dev Each uri is appended to the shared log as an ALL entry, used as-is
+    /// @dev Each uri is appended to the shared log as an ALL entry, used as-is.
+    ///      Only tokens minted so far are covered; tokens minted later don't see it.
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @param tokenUris Array of token uris to add
     function addTokenUris(string[] calldata tokenUris) external;
 
-    /// @notice Function to add a folder uri for every token (each token resolves to baseUri/tokenId)
+    /// @notice Function to add a folder uri for every token minted so far (each covered token resolves to baseUri/tokenId)
+    /// @dev Only tokens minted so far are covered; tokens minted later don't see it
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @dev No trailing slash on the base uri
     /// @param baseUri The folder base uri

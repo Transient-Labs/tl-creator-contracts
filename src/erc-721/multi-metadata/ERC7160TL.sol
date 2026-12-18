@@ -28,6 +28,10 @@ import {IERC7160TL} from "./IERC7160TL.sol";
 ///        then the token's own entries and every shared entry that covers the token, merged in the order they were added.
 ///      Own entries are per-token uris. Shared entries live in one append-only log and cover ALL tokens, a RANGE of
 ///      token ids, or a SET of token ids (bitmap). A shared entry with appendId returns uri/tokenId (folder).
+///      A RANGE entry written by addTokenUris(uint256[], string) has appendId == false and returns
+///      uri/(tokenId - fromTokenId), i.e. the uri suffixed with the token's position in the token id array (4.1.2 naming).
+///      ALL entries only cover tokens that existed when the entry was added: they store totalMinted at that time in
+///      toTokenId, and cover tokenId only if tokenId <= toTokenId.
 ///      Own entries record the shared log length when they were added, which is what orders the merge.
 ///      Everything is append-only, so a uri's index never changes. Pins store a stable reference (own index or
 ///      shared entry id) rather than a merged position.
@@ -62,9 +66,9 @@ contract ERC7160TL is
     /// @dev scope, appendId, fromTokenId and toTokenId pack into a single slot
     struct SharedEntry {
         uint8 scope; // SCOPE_ALL, SCOPE_RANGE, or SCOPE_SET
-        bool appendId; // if true the uri for a token is uri/tokenId (folder)
+        bool appendId; // if true the uri for a token is uri/tokenId (folder); RANGE with false: uri/(tokenId - fromTokenId)
         uint112 fromTokenId; // RANGE only
-        uint112 toTokenId; // RANGE only
+        uint112 toTokenId; // RANGE: last token id covered. ALL: totalMinted when the entry was added
         string uri;
     }
 
@@ -378,35 +382,34 @@ contract ERC7160TL is
         emit BatchMetadataUpdate(1, _counter);
     }
 
-    /// @notice Function to add a uri to one token, or a folder uri shared by many tokens
-    /// @dev One token id: appends an own entry to that token, used as-is.
-    ///      Many token ids: appends ONE shared entry with appendId, so each token resolves to uri/tokenId (folder).
-    ///      Consecutive ascending token ids are stored as a RANGE, anything else as a SET bitmap.
-    ///      For many token ids, each id only has to have been minted (0 < id <= totalMinted); burned ids don't revert.
-    /// @dev No trailing slash on the uri when passing many token ids
+    /// @notice Function to add token uris from a folder
+    /// @dev The token at position i in `tokenIds` gets the uri baseUri/i (its folder index), as in 4.1.2.
+    ///      One token id: appends an own entry `baseUri/0` to that token.
+    ///      Consecutive ascending token ids: appends ONE shared RANGE entry (appendId == false), so each token
+    ///      resolves to baseUri/(tokenId - first). Any other order, or repeated ids: appends an own entry
+    ///      `baseUri/i` to each token, one per position.
+    /// @dev Single id and own-entry paths require the token to exist (burned ids revert). For consecutive ids,
+    ///      each id only has to have been minted (0 < id <= totalMinted); burned ids don't revert.
+    /// @dev No trailing slash on the base uri
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @param tokenIds Array of token ids that get metadata added to them
-    /// @param uri The uri (one token) or folder base uri (many tokens)
-    function addTokenUris(uint256[] calldata tokenIds, string calldata uri) external {
+    /// @param baseUri The base uri of a folder of metadata; file names start at 0 and follow the order of `tokenIds`
+    function addTokenUris(uint256[] calldata tokenIds, string calldata baseUri) external {
         _checkMetadataAdder();
-        if (bytes(uri).length == 0) revert EmptyTokenURI();
+        if (bytes(baseUri).length == 0) revert EmptyTokenURI();
         uint256 numTokens = tokenIds.length;
         if (numTokens == 0) revert NoTokensSpecified();
 
-        // single token -> own entry
+        // single token -> own entry baseUri/0
         if (numTokens == 1) {
             uint256 tokenId = tokenIds[0];
             _requireExists(tokenId);
-            MultiMetadata storage m = _multiMetadatas[tokenId];
-            uint256 ownIndex = m.sharedLens.length;
-            if (ownIndex >= MAX_TOKEN_URIS) revert TooManyTokenURIs();
-            m.sharedLens.push(uint32(_sharedEntries.length));
-            m.uris[ownIndex] = uri;
+            _pushOwnUri(tokenId, string(abi.encodePacked(baseUri, "/0")));
             emit MetadataUpdate(tokenId);
             return;
         }
 
-        // many tokens -> one shared folder entry
+        // consecutive ascending ids -> one shared RANGE entry resolving to baseUri/(tokenId - first)
         uint256 first = tokenIds[0];
         uint256 last = tokenIds[numTokens - 1];
         uint256 counter = _counter;
@@ -417,16 +420,17 @@ contract ERC7160TL is
             if (tokenIds[i] != first + i) isRange = false;
         }
         if (isRange) {
-            _pushSharedEntry(SCOPE_RANGE, true, uri, first, last);
+            _pushSharedEntry(SCOPE_RANGE, false, baseUri, first, last);
             emit BatchMetadataUpdate(first, last);
-        } else {
-            uint256 entryId = _pushSharedEntry(SCOPE_SET, true, uri, 0, 0);
-            mapping(uint256 => uint256) storage bitmap = _sharedSets[entryId];
-            for (uint256 i = 0; i < numTokens; ++i) {
-                uint256 tokenId = tokenIds[i];
-                bitmap[tokenId >> 8] |= 1 << (tokenId & 0xff);
-                emit MetadataUpdate(tokenId);
-            }
+            return;
+        }
+
+        // otherwise -> one own entry baseUri/i per position
+        for (uint256 i = 0; i < numTokens; ++i) {
+            uint256 tokenId = tokenIds[i];
+            _requireExists(tokenId);
+            _pushOwnUri(tokenId, string(abi.encodePacked(baseUri, "/", i.toString())));
+            emit MetadataUpdate(tokenId);
         }
     }
 
@@ -437,9 +441,11 @@ contract ERC7160TL is
     function addTokenUris(string[] calldata tokenUris) external {
         _checkMetadataAdder();
         if (tokenUris.length == 0) revert EmptyTokenURIs();
+        // snapshot: ALL entries only cover tokens minted so far
+        uint256 counter = _counter;
         for (uint256 i = 0; i < tokenUris.length; ++i) {
             if (bytes(tokenUris[i]).length == 0) revert EmptyTokenURI();
-            _pushSharedEntry(SCOPE_ALL, false, tokenUris[i], 0, 0);
+            _pushSharedEntry(SCOPE_ALL, false, tokenUris[i], 0, counter);
         }
         _emitAllMetadataUpdate();
     }
@@ -474,7 +480,8 @@ contract ERC7160TL is
     function addCollectionUri(string calldata baseUri) external {
         _checkMetadataAdder();
         if (bytes(baseUri).length == 0) revert EmptyTokenURI();
-        _pushSharedEntry(SCOPE_ALL, true, baseUri, 0, 0);
+        // snapshot: only tokens minted so far are covered
+        _pushSharedEntry(SCOPE_ALL, true, baseUri, 0, _counter);
         _emitAllMetadataUpdate();
     }
 
@@ -838,6 +845,15 @@ contract ERC7160TL is
         if (!_exists(tokenId)) revert TokenDoesntExist();
     }
 
+    /// @notice internal function to append an own entry to a token
+    function _pushOwnUri(uint256 tokenId, string memory uri) internal {
+        MultiMetadata storage m = _multiMetadatas[tokenId];
+        uint256 ownIndex = m.sharedLens.length;
+        if (ownIndex >= MAX_TOKEN_URIS) revert TooManyTokenURIs();
+        m.sharedLens.push(uint32(_sharedEntries.length));
+        m.uris[ownIndex] = uri;
+    }
+
     /// @notice internal function to append an entry to the shared log
     function _pushSharedEntry(uint8 scope, bool appendId, string calldata uri, uint256 fromTokenId, uint256 toTokenId)
         internal
@@ -854,7 +870,7 @@ contract ERC7160TL is
     function _covers(uint256 entryId, uint256 tokenId) internal view returns (bool) {
         SharedEntry storage entry = _sharedEntries[entryId];
         uint8 scope = entry.scope;
-        if (scope == SCOPE_ALL) return true;
+        if (scope == SCOPE_ALL) return tokenId <= entry.toTokenId; // only tokens that existed when it was added
         if (scope == SCOPE_RANGE) return tokenId >= entry.fromTokenId && tokenId <= entry.toTokenId;
         return (_sharedSets[entryId][tokenId >> 8] >> (tokenId & 0xff)) & 1 == 1;
     }
@@ -863,6 +879,10 @@ contract ERC7160TL is
     function _getSharedUri(uint256 entryId, uint256 tokenId) internal view returns (string memory) {
         SharedEntry storage entry = _sharedEntries[entryId];
         if (entry.appendId) return string(abi.encodePacked(entry.uri, "/", tokenId.toString()));
+        // RANGE written by addTokenUris(uint256[], string): suffix is the position in the token id array
+        if (entry.scope == SCOPE_RANGE) {
+            return string(abi.encodePacked(entry.uri, "/", (tokenId - entry.fromTokenId).toString()));
+        }
         return entry.uri;
     }
 
