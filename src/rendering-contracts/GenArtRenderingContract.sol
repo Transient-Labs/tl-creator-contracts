@@ -59,7 +59,9 @@ import {ERC721TL} from "../erc-721/ERC721TL.sol";
 ///      `_setBaseUri`, `_setScriptUri`, `_setExtraParams`, `_setSeed`, `_setActiveScriptVersion`,
 ///      `_storeScriptChunk` and `__GenArtRenderingContract_init` are `internal virtual`. A child contract can:
 ///        - write its own initializer that calls `__GenArtRenderingContract_init(...)` (guarded by
-///          `initializer`) to add its own setup. If it keeps the parent `initialize`, callers can still use it;
+///          `initializer`) to add its own setup. If it keeps the parent `initialize`, callers can still use it.
+///          If the child's extra setup is mandatory, override the parent `initialize(...)` and make it revert,
+///          so a clone cannot be front-run by calling the parent initializer before the child's setup;
 ///        - override `_tokenURI` to change what is returned without touching the nft-contract caller check;
 ///        - override `_checkNftContract` to change who may call `tokenURI`;
 ///        - override `_isApprovedSender` to change who may call the setters;
@@ -291,7 +293,8 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     /// @notice Asks the nft contract to emit a batch metadata update for all minted tokens
     function _refreshAllMetadata() internal virtual {
         ERC721TL nft = ERC721TL(nftContract);
-        nft.emitMetadataUpdateEventBatchToken(1, _totalMinted(nft));
+        uint256 minted = _totalMinted(nft);
+        if (minted > 0) nft.emitMetadataUpdateEventBatchToken(1, minted);
     }
 
     /// @notice Sets the base uri and emits BaseUriSet

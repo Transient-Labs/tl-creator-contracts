@@ -130,45 +130,45 @@ contract ERC7160TLGasFolderCap is ERC7160TLGasBase {
     }
 }
 
-/// @dev worst case scan: CAP SET entries that cover tokens 2 and 3 but not token 1
-contract ERC7160TLGasSetMiss is ERC7160TLGasBase {
+/// @dev worst case scan: CAP shared RANGE entries ([2, 3]) that cover tokens 2 and 3 but not token 1
+contract ERC7160TLGasRangeMiss is ERC7160TLGasBase {
     function setUp() public {
         _deploy();
         uint256[] memory ids = new uint256[](2);
-        ids[0] = 3;
-        ids[1] = 2; // not consecutive ascending -> SET
+        ids[0] = 2;
+        ids[1] = 3; // consecutive ascending -> one shared RANGE entry per call
         for (uint256 i = 0; i < CAP; i++) {
             c.addTokenUris(ids, _ar(i));
         }
         c.addTokenUris(_ids(1), _ar(5000)); // one own entry before... (added last, so float scan stops immediately)
     }
 
-    function test_gas_setMiss_tokenURIs() public {
-        _measureTokenURIs("CAP SET misses + 1 own");
+    function test_gas_rangeMiss_tokenURIs() public {
+        _measureTokenURIs("CAP RANGE misses + 1 own");
     }
 
-    function test_gas_setMiss_pinTokenURI() public {
+    function test_gas_rangeMiss_pinTokenURI() public {
         uint256 g = gasleft();
         c.pinTokenURI(1, 1);
-        emit log_named_uint("CAP SET misses pinTokenURI(1) gas", g - gasleft());
+        emit log_named_uint("CAP RANGE misses pinTokenURI(1) gas", g - gasleft());
     }
 }
 
-/// @dev worst case float scan: token 1 has no own entries, CAP SET entries not covering it
-contract ERC7160TLGasSetMissFloat is ERC7160TLGasBase {
+/// @dev worst case float scan: token 1 has no own entries, CAP shared RANGE entries ([2, 3]) not covering it
+contract ERC7160TLGasRangeMissFloat is ERC7160TLGasBase {
     function setUp() public {
         _deploy();
         uint256[] memory ids = new uint256[](2);
-        ids[0] = 3;
-        ids[1] = 2;
+        ids[0] = 2;
+        ids[1] = 3; // consecutive ascending -> one shared RANGE entry per call
         for (uint256 i = 0; i < CAP; i++) {
             c.addTokenUris(ids, _ar(i));
         }
         c.setUnpinnedFloatState(true);
     }
 
-    function test_gas_setMiss_tokenURI_float_worstScan() public {
-        _measureTokenURI("CAP SET misses, float (worst scan)");
+    function test_gas_rangeMiss_tokenURI_float_worstScan() public {
+        _measureTokenURI("CAP RANGE misses, float (worst scan)");
     }
 }
 
@@ -211,15 +211,15 @@ contract ERC7160TLGasWrites is ERC7160TLGasBase {
         _log("addTokenUris 100 consecutive ids (RANGE) gas", g);
     }
 
-    function test_gas_write_set100() public {
+    function test_gas_write_nonConsecutive100() public {
         uint256[] memory ids = new uint256[](100);
         for (uint256 i = 0; i < 100; i++) {
-            ids[i] = 4 + i * 4; // spans 2 bitmap words
+            ids[i] = 4 + i * 4;
         }
         string memory uri = _ar(3);
         uint256 g = gasleft();
         c.addTokenUris(ids, uri);
-        _log("addTokenUris 100 scattered ids (SET) gas", g);
+        _log("addTokenUris 100 non-consecutive ids (own entry per token) gas", g);
     }
 
     function test_gas_write_all() public {

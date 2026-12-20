@@ -508,6 +508,29 @@ contract GenArtRenderingContractTest is Test {
         renderingContract.setBaseUri("ipfs://new-cid");
     }
 
+    /// @notice Refreshing before any token is minted emits no inverted BatchMetadataUpdate(1, 0)
+    function test_setBaseUri_beforeAnyMint_emitsNoBatchUpdate() public {
+        address[] memory admins = new address[](0);
+        ERC721TL emptyNft = new ERC721TL(false);
+        emptyNft.initialize("E", "E", address(this), 1000, address(this), admins, true, address(0), 0, address(0));
+        GenArtRenderingContract renderingContract = _deploy(address(emptyNft), BASE_URI);
+        emptyNft.setRenderingContract(address(renderingContract));
+
+        vm.recordLogs();
+        renderingContract.setBaseUri("ipfs://new-cid");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; i++) {
+            assertTrue(logs[i].topics[0] != BatchMetadataUpdate.selector);
+        }
+        assertEq(renderingContract.getBaseUri(), "ipfs://new-cid");
+
+        // once tokens exist, the refresh is emitted again
+        emptyNft.batchMint(address(this), 2, "b");
+        vm.expectEmit(true, true, true, true);
+        emit BatchMetadataUpdate(1, 2);
+        renderingContract.setBaseUri("ipfs://newer-cid");
+    }
+
     /// @notice #69 - renderer still works with pre-4.2 nft contracts that lack totalMinted
     function test_setBaseUri_legacyNft_fallsBackToTotalSupply() public {
         LegacyNft legacy = new LegacyNft();

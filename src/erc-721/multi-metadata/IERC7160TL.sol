@@ -40,12 +40,14 @@ interface IERC7160TL {
     /// @notice Function to add uris shared by every token (collection-wide, e.g. editions)
     /// @dev Each uri is appended to the shared log as an ALL entry, used as-is.
     ///      Only tokens minted so far are covered; tokens minted later don't see it.
+    /// @dev Reverts with NoTokensMinted if no tokens have been minted yet
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @param tokenUris Array of token uris to add
     function addTokenUris(string[] calldata tokenUris) external;
 
     /// @notice Function to add a folder uri for every token minted so far (each covered token resolves to baseUri/tokenId)
     /// @dev Only tokens minted so far are covered; tokens minted later don't see it
+    /// @dev Reverts with NoTokensMinted if no tokens have been minted yet
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @dev No trailing slash on the base uri
     /// @param baseUri The folder base uri

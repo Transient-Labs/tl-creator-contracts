@@ -27,7 +27,7 @@ import {IERC7160TL} from "./IERC7160TL.sol";
 ///        index 0: the uri set at mint (per-token uri or batch base uri / offset)
 ///        then the token's own entries and every shared entry that covers the token, merged in the order they were added.
 ///      Own entries are per-token uris. Shared entries live in one append-only log and cover ALL tokens, a RANGE of
-///      token ids, or a SET of token ids (bitmap). A shared entry with appendId returns uri/tokenId (folder).
+///      token ids. A shared entry with appendId returns uri/tokenId (folder).
 ///      A RANGE entry written by addTokenUris(uint256[], string) has appendId == false and returns
 ///      uri/(tokenId - fromTokenId), i.e. the uri suffixed with the token's position in the token id array (4.1.2 naming).
 ///      ALL entries only cover tokens that existed when the entry was added: they store totalMinted at that time in
@@ -65,7 +65,7 @@ contract ERC7160TL is
     /// @dev Struct for an entry in the shared metadata log
     /// @dev scope, appendId, fromTokenId and toTokenId pack into a single slot
     struct SharedEntry {
-        uint8 scope; // SCOPE_ALL, SCOPE_RANGE, or SCOPE_SET
+        uint8 scope; // SCOPE_ALL or SCOPE_RANGE
         bool appendId; // if true the uri for a token is uri/tokenId (folder); RANGE with false: uri/(tokenId - fromTokenId)
         uint112 fromTokenId; // RANGE only
         uint112 toTokenId; // RANGE: last token id covered. ALL: totalMinted when the entry was added
@@ -97,7 +97,6 @@ contract ERC7160TL is
     uint256 public constant MAX_SHARED_URIS = 500; // max entries in the shared log
     uint8 private constant SCOPE_ALL = 0;
     uint8 private constant SCOPE_RANGE = 1;
-    uint8 private constant SCOPE_SET = 2;
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
     bytes32 public constant APPROVED_MINT_CONTRACT = keccak256("APPROVED_MINT_CONTRACT");
     uint256 private _counter; // token ids
@@ -112,7 +111,6 @@ contract ERC7160TL is
     mapping(uint256 => MultiMetadata) private _multiMetadatas;
     BatchMint[] private _batchMints; // dynamic array for batch mints
     SharedEntry[] private _sharedEntries; // append-only shared metadata log
-    mapping(uint256 => mapping(uint256 => uint256)) private _sharedSets; // entry id => word => token bitmap (SET scope)
 
     /////////////////////////////////////////////////////////////////////
     // Custom Errors
@@ -171,6 +169,9 @@ contract ERC7160TL is
 
     /// @dev Transfer validator disabled
     error TransferValidatorDisabled();
+
+    /// @dev No tokens have been minted yet, so a collection-wide entry would cover no tokens
+    error NoTokensMinted();
 
     /////////////////////////////////////////////////////////////////////
     // Constructor
@@ -379,7 +380,7 @@ contract ERC7160TL is
     /// @param float Bool indicating whether to float or not
     function setUnpinnedFloatState(bool float) external onlyRoleOrOwner(ADMIN_ROLE) {
         floatWhenUnpinned = float;
-        emit BatchMetadataUpdate(1, _counter);
+        if (_counter > 0) emit BatchMetadataUpdate(1, _counter);
     }
 
     /// @notice Function to add token uris from a folder
@@ -436,6 +437,7 @@ contract ERC7160TL is
 
     /// @notice Function to add uris shared by every token (collection-wide, e.g. editions)
     /// @dev Each uri is appended to the shared log as an ALL entry, used as-is
+    /// @dev Reverts with NoTokensMinted if no tokens have been minted yet
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @param tokenUris Array of token uris to add
     function addTokenUris(string[] calldata tokenUris) external {
@@ -447,6 +449,7 @@ contract ERC7160TL is
             if (bytes(tokenUris[i]).length == 0) revert EmptyTokenURI();
             _pushSharedEntry(SCOPE_ALL, false, tokenUris[i], 0, counter);
         }
+        if (counter == 0) revert NoTokensMinted(); // after input checks, so bad uris keep their own errors
         _emitAllMetadataUpdate();
     }
 
@@ -473,13 +476,15 @@ contract ERC7160TL is
         emit MetadataUpdate(tokenId);
     }
 
-    /// @notice Function to add a folder uri for every token (each token resolves to baseUri/tokenId)
+    /// @notice Function to add a folder uri for every token minted so far (each covered token resolves to baseUri/tokenId)
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @dev No trailing slash on the base uri
+    /// @dev Reverts with NoTokensMinted if no tokens have been minted yet
     /// @param baseUri The folder base uri
     function addCollectionUri(string calldata baseUri) external {
         _checkMetadataAdder();
         if (bytes(baseUri).length == 0) revert EmptyTokenURI();
+        if (_counter == 0) revert NoTokensMinted();
         // snapshot: only tokens minted so far are covered
         _pushSharedEntry(SCOPE_ALL, true, baseUri, 0, _counter);
         _emitAllMetadataUpdate();
@@ -519,7 +524,8 @@ contract ERC7160TL is
         if (entry.scope == SCOPE_RANGE) {
             emit BatchMetadataUpdate(entry.fromTokenId, entry.toTokenId);
         } else {
-            _emitAllMetadataUpdate();
+            // ALL: only tokens minted when the entry was added (1..toTokenId) are affected
+            emit BatchMetadataUpdate(1, entry.toTokenId);
         }
     }
 
@@ -871,8 +877,7 @@ contract ERC7160TL is
         SharedEntry storage entry = _sharedEntries[entryId];
         uint8 scope = entry.scope;
         if (scope == SCOPE_ALL) return tokenId <= entry.toTokenId; // only tokens that existed when it was added
-        if (scope == SCOPE_RANGE) return tokenId >= entry.fromTokenId && tokenId <= entry.toTokenId;
-        return (_sharedSets[entryId][tokenId >> 8] >> (tokenId & 0xff)) & 1 == 1;
+        return tokenId >= entry.fromTokenId && tokenId <= entry.toTokenId; // RANGE
     }
 
     /// @notice internal function to get a shared entry's uri for a token

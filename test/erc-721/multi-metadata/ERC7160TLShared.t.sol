@@ -7,7 +7,7 @@ import {Clones} from "@openzeppelin-contracts-5.6.1/proxy/Clones.sol";
 import {ERC7160TL} from "src/erc-721/multi-metadata/ERC7160TL.sol";
 import {OwnableAccessControlUpgradeable} from "src/lib/OwnableAccessControlUpgradeable.sol";
 
-/// @notice Tests for the v4.2.0 ERC-7160 metadata model: own entries + shared log (ALL / RANGE / SET, appendId),
+/// @notice Tests for the v4.2.0 ERC-7160 metadata model: own entries + shared log (ALL / RANGE, appendId),
 ///         chronological merge, stable pins, updates (#66), caps, and editions-style usage (#67)
 contract ERC7160TLSharedTest is Test {
     using Strings for uint256;
@@ -100,15 +100,10 @@ contract ERC7160TLSharedTest is Test {
     // editions-style usage (addTokenUris(string[]) -> ALL entries)
     /////////////////////////////////////////////////////////////////////
 
-    function test_editions_sharedUris_beforeAndAfterMint() public {
-        // shared uris can be added before anything is minted (no event without tokens).
-        // They cover no tokens, since none existed yet.
-        vm.recordLogs();
+    function test_editions_sharedUris_afterMint() public {
+        // shared uris can't be added before anything is minted: they would cover no tokens
+        vm.expectRevert(ERC7160TL.NoTokensMinted.selector);
         c.addTokenUris(_strs("e0", "e1"));
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        for (uint256 i = 0; i < logs.length; i++) {
-            assertTrue(logs[i].topics[0] != BatchMetadataUpdate.selector);
-        }
 
         c.mint(address(this), "e0");
         c.batchMint(address(this), 2, "batch");
@@ -224,7 +219,7 @@ contract ERC7160TLSharedTest is Test {
     }
 
     /////////////////////////////////////////////////////////////////////
-    // SET / RANGE coverage
+    // RANGE / non-consecutive coverage
     /////////////////////////////////////////////////////////////////////
 
     function test_nonConsecutive_ownEntryPerPosition() public {
@@ -381,7 +376,7 @@ contract ERC7160TLSharedTest is Test {
         c.pinTokenURI(2, 6); // token 2 has indices 0..5
     }
 
-    /// @dev Random sequence of own / SET / RANGE / ALL / ALL-folder appends checked against a simple model:
+    /// @dev Random sequence of own / non-consecutive / RANGE / ALL / ALL-folder appends checked against a simple model:
     ///      each append adds to the end of every covered token's list, so the model is just append-in-order
     function test_fuzz_mixedOrdering_matchesModel(uint256 seed, uint8 numOps) public {
         numOps = uint8(bound(numOps, 1, 40));
@@ -648,6 +643,7 @@ contract ERC7160TLSharedTest is Test {
     }
 
     function test_cap_sharedUris_batchRevertsAtomically() public {
+        c.mint(address(this), "m");
         uint256 max = c.MAX_SHARED_URIS();
         string[] memory batch = new string[](max + 1);
         for (uint256 i = 0; i < max + 1; i++) {
@@ -854,19 +850,35 @@ contract ERC7160TLSharedTest is Test {
     // collection-wide entries only cover tokens that existed when added
     /////////////////////////////////////////////////////////////////////
 
-    function test_collectionEntries_beforeAnyMint_coverNoTokens() public {
+    function test_collectionEntries_beforeAnyMint_revert() public {
         assertEq(c.totalMinted(), 0);
+        vm.expectRevert(ERC7160TL.NoTokensMinted.selector);
         c.addCollectionUri("col");
+        vm.expectRevert(ERC7160TL.NoTokensMinted.selector);
         c.addTokenUris(_strs("all"));
+        // input errors still take precedence
+        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        c.addCollectionUri("");
+        vm.expectRevert(ERC7160TL.EmptyTokenURIs.selector);
+        c.addTokenUris(new string[](0));
+        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        c.addTokenUris(_strs("ok", ""));
+        // access control still takes precedence
+        vm.prank(address(0xBAD));
+        vm.expectRevert(ERC7160TL.NotOwnerAdminOrMintContract.selector);
+        c.addCollectionUri("col");
+
+        // nothing was stored, so the first entry after minting gets id 0 and covers token 1
         c.mint(address(this), "m1");
-        c.batchMint(address(this), 2, "b");
-        for (uint256 id = 1; id <= 3; id++) {
-            assertEq(_uris(id).length, 1);
-        }
-        c.setUnpinnedFloatState(true);
-        assertEq(c.tokenURI(1), "m1");
-        (uint256 index,,) = c.tokenURIs(2);
-        assertEq(index, 0);
+        vm.expectEmit(true, true, true, true);
+        emit SharedUriAdded(0, 0, true);
+        c.addCollectionUri("col");
+        assertEq(_uris(1)[1], "col/1");
+
+        // burning every token doesn't reset totalMinted, so additions still work
+        c.burn(1);
+        assertEq(c.totalMinted(), 1);
+        c.addTokenUris(_strs("all"));
     }
 
     function test_collectionEntries_coverOnlyTokensMintedAtAddition() public {
@@ -905,11 +917,9 @@ contract ERC7160TLSharedTest is Test {
         assertEq(_uris(3).length, 1);
     }
 
-    function test_float_preAndPostMintCollectionEntries() public {
-        c.addTokenUris(_strs("pre"));
+    function test_float_collectionEntryOnlyCoversEarlierMints() public {
         c.mint(address(this), "m1");
         c.setUnpinnedFloatState(true);
-        // only a pre-mint collection entry exists -> mint uri
         assertEq(c.tokenURI(1), "m1");
 
         c.addCollectionUri("post");
@@ -927,9 +937,53 @@ contract ERC7160TLSharedTest is Test {
         c.addTokenUris(2, _strs("own2"));
         assertEq(c.tokenURI(2), "own2");
 
-        // pinning a pre-mint collection entry is not possible for token 2 (not in its list)
+        // "post" is not in token 2's list, so it can't be pinned
         vm.expectRevert(ERC7160TL.InvalidTokenURIIndex.selector);
-        c.pinTokenURI(2, 1 + 1);
+        c.pinTokenURI(2, 2);
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // BatchMetadataUpdate ranges
+    /////////////////////////////////////////////////////////////////////
+
+    function _countBatchUpdates() internal returns (uint256 n) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics[0] == BatchMetadataUpdate.selector) n++;
+        }
+    }
+
+    function test_setUnpinnedFloatState_noBatchUpdateBeforeAnyMint() public {
+        vm.recordLogs();
+        c.setUnpinnedFloatState(true);
+        assertEq(_countBatchUpdates(), 0);
+        assertTrue(c.floatWhenUnpinned());
+
+        c.mint(address(this), "m1");
+        c.mint(address(this), "m2");
+        vm.expectEmit(true, true, true, true);
+        emit BatchMetadataUpdate(1, 2);
+        c.setUnpinnedFloatState(false);
+    }
+
+    function test_updateSharedUri_allEntryEmitsUpToSnapshot() public {
+        c.batchMint(address(this), 3, "b"); // 1..3
+        c.addCollectionUri("c"); //           shared 0: ALL, covers 1..3
+        c.addTokenUris(_strs("a")); //        shared 1: ALL, covers 1..3
+        c.addTokenUris(_ids(1, 2), "r"); //   shared 2: RANGE 1..2
+        c.batchMint(address(this), 2, "later"); // 4, 5 minted after the ALL entries
+
+        vm.expectEmit(true, true, true, true);
+        emit BatchMetadataUpdate(1, 3);
+        c.updateSharedUri(0, "c2");
+        vm.expectEmit(true, true, true, true);
+        emit BatchMetadataUpdate(1, 3);
+        c.updateSharedUri(1, "a2");
+        vm.expectEmit(true, true, true, true);
+        emit BatchMetadataUpdate(1, 2);
+        c.updateSharedUri(2, "r2");
+        assertEq(_uris(3)[1], "c2/3");
+        assertEq(_uris(5).length, 1);
     }
 
     /////////////////////////////////////////////////////////////////////

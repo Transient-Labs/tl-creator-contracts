@@ -14,7 +14,9 @@ import {IRenderingContract} from "../interfaces/IRenderingContract.sol";
 ///      `internal`, and the hooks `_tokenURI`, `_checkNftContract`, `_setBaseUri` and
 ///      `__StandardRenderingContract_init` are `internal virtual`. A child contract can:
 ///        - write its own initializer that calls `__StandardRenderingContract_init(...)` (guarded by
-///          `initializer`) to add its own setup. If it keeps the parent `initialize`, callers can still use it;
+///          `initializer`) to add its own setup. If it keeps the parent `initialize`, callers can still use it.
+///          If the child's extra setup is mandatory, override the parent `initialize(...)` and make it revert,
+///          so a clone cannot be front-run by calling the parent initializer before the child's setup;
 ///        - override `_tokenURI` to change what is returned without touching the nft-contract caller check;
 ///        - override `_checkNftContract` to change who may call `tokenURI`;
 ///        - override `supportsInterface` and call `super.supportsInterface(interfaceId)` to add interface ids.

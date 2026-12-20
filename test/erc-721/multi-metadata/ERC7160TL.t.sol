@@ -50,7 +50,7 @@ contract ERC7160TLTest is Test {
         }
     }
 
-    /// @dev v4.2.0 addTokenUris events: one id or a SET -> MetadataUpdate per id; consecutive ids (RANGE) -> BatchMetadataUpdate
+    /// @dev v4.2.0 addTokenUris events: one id or non-consecutive ids -> MetadataUpdate per id; consecutive ids (RANGE) -> BatchMetadataUpdate
     function _expectAddTokenUrisEvents(uint256[] memory tokenIds) internal {
         bool isRange = tokenIds.length > 1;
         for (uint256 i = 0; i < tokenIds.length; i++) {
