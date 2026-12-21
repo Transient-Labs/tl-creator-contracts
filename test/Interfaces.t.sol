@@ -35,7 +35,7 @@ contract InterfacesTest is Test {
     function test_interfaceIds_hardcoded() public pure {
         assertEq(type(IERC721TL).interfaceId, bytes4(0xd294c531)); // frozen
         assertEq(type(IERC721TLSupply).interfaceId, bytes4(0x62b7a7e8));
-        assertEq(type(IERC7160TL).interfaceId, bytes4(0x33fccb0e));
+        assertEq(type(IERC7160TL).interfaceId, bytes4(0x87417a63));
         assertEq(type(IERC7160).interfaceId, bytes4(0x06e1bc5b));
         assertEq(type(IMutableMetadata).interfaceId, bytes4(0x34081aa0));
     }
@@ -98,24 +98,22 @@ contract InterfacesTest is Test {
 
         erc7160.mint(address(this), "uri");
         IERC7160TL m = IERC7160TL(address(erc7160));
-        string[] memory uris = new string[](2);
-        uris[0] = "a";
-        uris[1] = "b";
-        m.addTokenUris(1, uris);
-        m.addTokenUris(uris);
-        m.addCollectionUri("folder");
-        m.updateSharedUri(0, "a2");
-        m.updateTokenUri(1, 1, "a3");
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = 1;
+        m.addTokenUris(ids, "folder");
+        m.addUriToRange(1, 1, "same");
+        m.addTokenUrisToRange(1, 1, "folderRange");
+        m.updateSharedUri(1, 1, "folder2");
+        m.updateTokenUri(1, 2, "same2");
         m.setUnpinnedFloatState(true);
         assertEq(m.MAX_TOKEN_URIS(), 1000);
-        assertEq(m.MAX_SHARED_URIS(), 1000);
-        assertEq(m.getSharedEntryCount(), 3);
-        (,,,, string memory sharedUri) = m.getSharedEntry(0);
-        assertEq(sharedUri, "a2");
-        (bool isShared, uint256 ref) = m.resolveTokenUriIndex(1, 3);
-        assertTrue(isShared);
-        assertEq(ref, 0);
+        assertEq(m.MAX_URI_RANGES(), 365);
         (, string[] memory got,) = erc7160.tokenURIs(1);
-        assertEq(got.length, 6);
+        assertEq(got.length, 4);
+        assertEq(got[1], "folder2/0");
+        assertEq(got[2], "same2");
+        assertEq(got[3], "folderRange/0");
+        assertTrue(m.getTokenUriInfo(1, 2).source == IERC7160TL.UriSource.SharedRange);
+        assertEq(m.getUriRanges().length, 2);
     }
 }

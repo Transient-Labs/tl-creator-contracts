@@ -33,41 +33,11 @@ contract ERC7160TLTest is Test {
     );
     event Transfer(address indexed from, address indexed to, uint256 indexed tokenId);
     event MetadataUpdate(uint256 tokenId);
-    event BatchMetadataUpdate(uint256 fromTokenId, uint256 toTokenId);
     event TokenUriPinned(uint256 indexed tokenId, uint256 indexed index);
     event TokenUriUnpinned(uint256 indexed tokenId);
     event CollectionStory(address indexed creatorAddress, string creatorName, string story);
     event CreatorStory(uint256 indexed tokenId, address indexed creatorAddress, string creatorName, string story);
     event Story(uint256 indexed tokenId, address indexed collectorAddress, string collectorName, string story);
-
-    /// @dev addTokenUris(uint256[], string) semantics (same as 4.1.2): the token at position i gets baseUri/i
-    function _expectedAddUris(uint256[] memory tokenIds, string memory baseUri)
-        internal
-        pure
-        returns (string[] memory expected)
-    {
-        expected = new string[](tokenIds.length);
-        for (uint256 i = 0; i < tokenIds.length; i++) {
-            expected[i] = string(abi.encodePacked(baseUri, "/", i.toString()));
-        }
-    }
-
-    /// @dev v4.2.0 addTokenUris events: one id or non-consecutive ids -> MetadataUpdate per id; consecutive ids (RANGE) -> BatchMetadataUpdate
-    function _expectAddTokenUrisEvents(uint256[] memory tokenIds) internal {
-        bool isRange = tokenIds.length > 1;
-        for (uint256 i = 0; i < tokenIds.length; i++) {
-            if (tokenIds[i] != tokenIds[0] + i) isRange = false;
-        }
-        if (isRange) {
-            vm.expectEmit(true, true, true, true);
-            emit BatchMetadataUpdate(tokenIds[0], tokenIds[tokenIds.length - 1]);
-        } else {
-            for (uint256 i = 0; i < tokenIds.length; i++) {
-                vm.expectEmit(true, true, true, true);
-                emit MetadataUpdate(tokenIds[i]);
-            }
-        }
-    }
 
     function setUp() public {
         mockTransferValidator = new MockTransferValidator();
@@ -2081,8 +2051,10 @@ contract ERC7160TLTest is Test {
         }
 
         // add token uri to each
-        newUris = _expectedAddUris(tokenIds, baseUri);
-        _expectAddTokenUrisEvents(tokenIds);
+        for (uint256 i = 0; i < numTokens; i++) {
+            vm.expectEmit(true, true, true, true);
+            emit MetadataUpdate(tokenIds[i]);
+        }
         tokenContract.addTokenUris(tokenIds, baseUri);
 
         // get token uris and check
@@ -2211,8 +2183,10 @@ contract ERC7160TLTest is Test {
         }
 
         // add token uri to each
-        newUris = _expectedAddUris(tokenIds, baseUri);
-        _expectAddTokenUrisEvents(tokenIds);
+        for (uint256 i = 0; i < numTokens; i++) {
+            vm.expectEmit(true, true, true, true);
+            emit MetadataUpdate(tokenIds[i]);
+        }
         tokenContract.addTokenUris(tokenIds, baseUri);
 
         // get token uris and check
@@ -2342,8 +2316,10 @@ contract ERC7160TLTest is Test {
         }
 
         // add token uri to each
-        newUris = _expectedAddUris(tokenIds, baseUri);
-        _expectAddTokenUrisEvents(tokenIds);
+        for (uint256 i = 0; i < numTokens; i++) {
+            vm.expectEmit(true, true, true, true);
+            emit MetadataUpdate(tokenIds[i]);
+        }
         tokenContract.addTokenUris(tokenIds, baseUri);
 
         // get token uris and check
@@ -2475,8 +2451,10 @@ contract ERC7160TLTest is Test {
         }
 
         // add token uri to each
-        newUris = _expectedAddUris(tokenIds, baseUri);
-        _expectAddTokenUrisEvents(tokenIds);
+        for (uint256 i = 0; i < numTokens; i++) {
+            vm.expectEmit(true, true, true, true);
+            emit MetadataUpdate(tokenIds[i]);
+        }
         tokenContract.addTokenUris(tokenIds, baseUri);
 
         // get token uris and check
@@ -2612,8 +2590,10 @@ contract ERC7160TLTest is Test {
         }
 
         // add token uri to each
-        newUris = _expectedAddUris(tokenIds, baseUri);
-        _expectAddTokenUrisEvents(tokenIds);
+        for (uint256 i = 0; i < numTokens; i++) {
+            vm.expectEmit(true, true, true, true);
+            emit MetadataUpdate(tokenIds[i]);
+        }
         tokenContract.addTokenUris(tokenIds, baseUri);
 
         // get token uris and check
@@ -2753,9 +2733,11 @@ contract ERC7160TLTest is Test {
         // token uri
         assert(keccak256(bytes(tokenContract.tokenURI(1))) == keccak256(bytes("uri")));
 
-        // add token uris (a repeated id gets one own entry per position: baseUri/i)
-        vm.expectEmit(true, true, true, true);
-        emit MetadataUpdate(1);
+        // add token uris
+        for (uint256 i = 0; i < numUris; i++) {
+            vm.expectEmit(true, true, true, true);
+            emit MetadataUpdate(1);
+        }
         tokenContract.addTokenUris(tokenIds, baseUri);
 
         // get token uris and check

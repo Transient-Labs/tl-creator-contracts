@@ -3,94 +3,96 @@ pragma solidity ^0.8.22;
 
 /// @title IERC7160TL.sol
 /// @notice Interface for the TL-specific multi-metadata functions of ERC7160TL
-/// @dev Interface id = 0x33fccb0e
+/// @dev Interface id = 0x87417a63
 /// @dev Complements the standard IERC7160 (0x06e1bc5b), which covers reads, pinning, and unpinning
 /// @author mpeyfuss
 /// @custom:version 4.2.0
 interface IERC7160TL {
-    /////////////////////////////////////////////////////////////////////
-    // Events
-    /////////////////////////////////////////////////////////////////////
+    /// @dev How a uri was added to a token
+    ///      Mint: set when the token was minted
+    ///      TokenIds: `addTokenUris`, each token has its own uri
+    ///      FolderRange: `addTokenUrisToRange`, each token has its own uri
+    ///      SharedRange: `addUriToRange`, every token in the range has the same uri
+    enum UriSource {
+        Mint,
+        TokenIds,
+        FolderRange,
+        SharedRange
+    }
 
-    /// @dev Event emitted when an entry is appended to the shared metadata log
-    event SharedUriAdded(uint256 indexed entryId, uint8 scope, bool appendId);
+    /// @dev Where one of a token's uris comes from
+    struct TokenUriInfo {
+        UriSource source;
+        bool isUpdated; // the token has its own version from updateTokenUri, so updateSharedUri doesn't change it. Always false for Mint
+        uint256 sourceId; // ranges: index in getUriRanges. TokenIds: id of the addTokenUris call, the same for all of its tokens
+        uint256 fromTokenId; // first token id in the range (0 for Mint and TokenIds)
+        uint256 toTokenId; // last token id in the range (0 for Mint and TokenIds)
+    }
 
-    /////////////////////////////////////////////////////////////////////
-    // Functions
-    /////////////////////////////////////////////////////////////////////
+    /// @dev A uri added to a range of token ids
+    /// @dev The first three fields pack into one slot, which is all that pinning has to read per range
+    struct UriRange {
+        uint120 fromTokenId;
+        uint120 toTokenId;
+        bool isFolder; // true: each token gets uri/(tokenId - fromTokenId), false: every token gets uri as-is
+        string uri;
+    }
 
-    /// @notice Function to add token uris from a folder
-    /// @dev The token at position i in `tokenIds` gets the uri uri/i (its folder index), as in 4.1.2.
-    ///      One token id: appends an own entry `uri/0` to that token.
-    ///      Consecutive ascending token ids: appends ONE shared RANGE entry (unless the shared log is full,
-    ///      in which case it falls back to own entries), so each token resolves to uri/(tokenId - first).
-    ///      Any other order, or repeated ids: appends an own entry `uri/i` to each token.
-    /// @dev No trailing slash on the uri
+    /// @notice Function to add token uris from a folder to any token ids (same as 4.1.2)
+    /// @dev The token at position i in `tokenIds` gets the uri baseUri/i. The base uri is stored once, plus one storage
+    ///      slot per token. For consecutive token ids, `addTokenUrisToRange` gives the same uris for much less gas.
+    /// @dev No trailing slash on the base uri
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @param tokenIds Array of token ids that get metadata added to them
-    /// @param uri The base uri of a folder of metadata; file names start at 0 and follow the order of `tokenIds`
-    function addTokenUris(uint256[] calldata tokenIds, string calldata uri) external;
+    /// @param baseUri The base uri of a folder of metadata; file names start at 0 and follow the order of `tokenIds`
+    function addTokenUris(uint256[] calldata tokenIds, string calldata baseUri) external;
 
-    /// @notice Function to add several uris to a single token in one transaction
-    /// @dev Appends each uri, as-is, as one of the token's own entries, in order. Emits a single MetadataUpdate
-    /// @dev Must be called by contract owner, admin, or approved mint contract
-    /// @param tokenId The token id that gets the uris
-    /// @param uris Array of uris to append (must be non-empty, and no uri may be empty)
-    function addTokenUris(uint256 tokenId, string[] calldata uris) external;
-
-    /// @notice Function to add uris shared by every token (collection-wide, e.g. editions)
-    /// @dev Each uri is appended to the shared log as an ALL entry, used as-is.
-    ///      Only tokens minted so far are covered; tokens minted later don't see it.
-    /// @dev Reverts with NoTokensMinted if no tokens have been minted yet
-    /// @dev Must be called by contract owner, admin, or approved mint contract
-    /// @param tokenUris Array of token uris to add
-    function addTokenUris(string[] calldata tokenUris) external;
-
-    /// @notice Function to add a folder uri for every token minted so far (each covered token resolves to baseUri/tokenId)
-    /// @dev Only tokens minted so far are covered; tokens minted later don't see it
-    /// @dev Reverts with NoTokensMinted if no tokens have been minted yet
-    /// @dev Must be called by contract owner, admin, or approved mint contract
+    /// @notice Function to add token uris from a folder to a range of token ids
+    /// @dev Each token gets the uri baseUri/(tokenId - fromTokenId). The cost doesn't grow with the size of the range.
+    /// @dev Every id in the range has to have been minted, but burned ids are allowed. Reverts at MAX_URI_RANGES.
     /// @dev No trailing slash on the base uri
-    /// @param baseUri The folder base uri
-    function addCollectionUri(string calldata baseUri) external;
+    /// @dev Must be called by contract owner, admin, or approved mint contract
+    /// @param fromTokenId The first token id in the range
+    /// @param toTokenId The last token id in the range (inclusive)
+    /// @param baseUri The base uri of a folder of metadata; file names start at 0 for `fromTokenId`
+    function addTokenUrisToRange(uint256 fromTokenId, uint256 toTokenId, string calldata baseUri) external;
 
-    /// @notice Function to update one of a token's own uris
-    /// @dev Requires owner or admin. The index matches tokenURIs. Index 0 is the mint uri.
-    ///      Reverts with CannotUpdateSharedURI if the index points to a shared entry (use updateSharedUri).
+    /// @notice Function to add the same uri to a range of token ids
+    /// @dev Every token gets `uri` as-is. The cost doesn't grow with the size of the range. Tokens minted later don't
+    ///      get it.
+    /// @dev Every id in the range has to have been minted, but burned ids are allowed. Reverts at MAX_URI_RANGES.
+    /// @dev Must be called by contract owner, admin, or approved mint contract
+    /// @param fromTokenId The first token id in the range
+    /// @param toTokenId The last token id in the range (inclusive)
+    /// @param uri The uri to add
+    function addUriToRange(uint256 fromTokenId, uint256 toTokenId, string calldata uri) external;
+
+    /// @notice Function to update one of a token's uris, for this token only
+    /// @dev Requires owner or admin. The index matches tokenURIs, and index 0 is the token's mint uri.
+    ///      `newUri` is used as-is (no folder index appended). Other tokens never change, even if they share the uri.
     /// @param tokenId The token id
     /// @param index The index of the uri to update (as returned by tokenURIs)
     /// @param newUri The new uri
     function updateTokenUri(uint256 tokenId, uint256 index, string calldata newUri) external;
 
-    /// @notice Function to update a shared entry's uri (scope and appendId are unchanged)
-    /// @dev Requires owner or admin
-    /// @param entryId The shared entry id (see SharedUriAdded, resolveTokenUriIndex, or getSharedEntry)
-    /// @param newUri The new uri
-    function updateSharedUri(uint256 entryId, string calldata newUri) external;
-
-    /// @notice Function to resolve a token's merged uri index (as returned by tokenURIs) to its backing entry
-    /// @dev Reverts with TokenDoesntExist if the token doesn't exist, or InvalidTokenURIIndex if out of range
+    /// @notice Function to update an added uri for every token that the same add call covered
+    /// @dev Requires owner or admin. `tokenId` can be any of those tokens, and the index matches tokenURIs for it.
+    ///      For `addTokenUris` and `addTokenUrisToRange`, `newUri` is the new base uri and each token keeps its folder
+    ///      index. For `addUriToRange`, `newUri` is used as-is.
+    ///      Tokens that had this uri updated with `updateTokenUri` keep their own version.
+    ///      Index 0 reverts, since mint uris aren't added by these functions.
     /// @param tokenId The token id
-    /// @param index The merged index from tokenURIs
-    /// @return isShared Whether the index points to a shared entry
-    /// @return ref Shared entry id if isShared, otherwise own reference (0 = mint uri, i = own entry i - 1)
-    function resolveTokenUriIndex(uint256 tokenId, uint256 index) external view returns (bool isShared, uint256 ref);
+    /// @param index The index of the uri to update (as returned by tokenURIs)
+    /// @param newUri The new uri, or new base uri
+    function updateSharedUri(uint256 tokenId, uint256 index, string calldata newUri) external;
 
-    /// @notice Function to get the number of entries in the shared metadata log
-    function getSharedEntryCount() external view returns (uint256);
+    /// @notice Function to look up where one of a token's uris comes from, and which tokens share it
+    /// @param tokenId The token id
+    /// @param index The index of the uri (as returned by tokenURIs)
+    function getTokenUriInfo(uint256 tokenId, uint256 index) external view returns (TokenUriInfo memory);
 
-    /// @notice Function to get a shared entry by id
-    /// @dev Reverts with SharedURIDoesntExist if entryId is out of range
-    /// @param entryId The shared entry id
-    /// @return scope 0 for ALL, 1 for RANGE
-    /// @return appendId True if uri resolves to uri/tokenId; RANGE with false resolves to uri/(tokenId - fromTokenId)
-    /// @return fromTokenId First token id covered (RANGE only; 0 for ALL)
-    /// @return toTokenId Last token id covered (RANGE: last id; ALL: totalMinted when the entry was added)
-    /// @return uri The stored uri or base uri
-    function getSharedEntry(uint256 entryId)
-        external
-        view
-        returns (uint8 scope, bool appendId, uint112 fromTokenId, uint112 toTokenId, string memory uri);
+    /// @notice Function to get every range of token ids that a uri was added to, in the order they were added
+    function getUriRanges() external view returns (UriRange[] memory);
 
     /// @notice Function to change the unpinned display state
     /// @dev floating means that the last item in the token's uri list will be returned from `tokenURI`
@@ -98,9 +100,9 @@ interface IERC7160TL {
     /// @param float Bool indicating whether to float or not
     function setUnpinnedFloatState(bool float) external;
 
-    /// @notice Function to get the maximum number of own entries a token can have
+    /// @notice Function to get the maximum number of uris a token can have from `addTokenUris`
     function MAX_TOKEN_URIS() external view returns (uint256);
 
-    /// @notice Function to get the maximum number of entries in the shared metadata log
-    function MAX_SHARED_URIS() external view returns (uint256);
+    /// @notice Function to get the maximum number of ranges for the contract; this limits the gas cost of pinning
+    function MAX_URI_RANGES() external view returns (uint256);
 }
