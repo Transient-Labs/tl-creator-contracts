@@ -109,8 +109,8 @@ contract InterfacesTest is Test {
         m.updateSharedUri(0, "a2");
         m.updateTokenUri(1, 1, "a3");
         m.setUnpinnedFloatState(true);
-        assertEq(m.MAX_TOKEN_URIS(), 500);
-        assertEq(m.MAX_SHARED_URIS(), 500);
+        assertEq(m.MAX_TOKEN_URIS(), 1000);
+        assertEq(m.MAX_SHARED_URIS(), 1000);
         (, string[] memory got,) = erc7160.tokenURIs(1);
         assertEq(got.length, 6);
     }

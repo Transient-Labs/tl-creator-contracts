@@ -89,8 +89,8 @@ contract ERC7160TLSharedTest is Test {
         clone.mint(address(this), "m");
         clone.addTokenUris(_strs("shared"));
         assertEq(clone.VERSION(), "4.2.0");
-        assertEq(clone.MAX_TOKEN_URIS(), 500);
-        assertEq(clone.MAX_SHARED_URIS(), 500);
+        assertEq(clone.MAX_TOKEN_URIS(), 1000);
+        assertEq(clone.MAX_SHARED_URIS(), 1000);
         (, string[] memory uris,) = clone.tokenURIs(1);
         assertEq(uris.length, 2);
         assertEq(uris[1], "shared");
@@ -1066,7 +1066,7 @@ contract ERC7160TLSharedTest is Test {
     }
 
     function test_caps_unchanged() public view {
-        assertEq(c.MAX_SHARED_URIS(), 500);
-        assertEq(c.MAX_TOKEN_URIS(), 500);
+        assertEq(c.MAX_SHARED_URIS(), 1000);
+        assertEq(c.MAX_TOKEN_URIS(), 1000);
     }
 }

@@ -93,8 +93,8 @@ contract ERC7160TL is
     /////////////////////////////////////////////////////////////////////
 
     string public constant VERSION = "4.2.0";
-    uint256 public constant MAX_TOKEN_URIS = 500; // max own entries per token
-    uint256 public constant MAX_SHARED_URIS = 500; // max entries in the shared log
+    uint256 public constant MAX_TOKEN_URIS = 1000; // max own entries per token
+    uint256 public constant MAX_SHARED_URIS = 1000; // max entries in the shared log
     uint8 private constant SCOPE_ALL = 0;
     uint8 private constant SCOPE_RANGE = 1;
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
