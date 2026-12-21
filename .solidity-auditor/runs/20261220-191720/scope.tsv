@@ -1,0 +1,14 @@
+name	tl-creator-contracts
+mode	default
+files	./script/Deploy.s.sol ./script/Simulate.s.sol ./src/erc-721/IERC721TL.sol ./src/erc-721/IERC721TLSupply.sol ./src/erc-721/ERC721TL.sol ./src/erc-721/IERC721TLRendering.sol ./src/lib/OwnableAccessControlUpgradeable.sol ./src/lib/ERC2981TLUpgradeable.sol ./src/erc-1155/ERC1155TL.sol ./src/erc-1155/IERC1155TL.sol ./src/rendering-contracts/EditionRenderingContract.sol ./src/rendering-contracts/StandardRenderingContract.sol ./src/rendering-contracts/GenArtRenderingContract.sol ./src/erc-721/trace/ITRACE.sol ./src/erc-721/trace/TRACE.sol ./src/erc-721/multi-metadata/ERC7160TL.sol ./src/erc-721/multi-metadata/IERC7160TL.sol
+passes_planned	3
+mem_before	0
+pass_1_agents	12/12
+mem_after	10
+mem_sha	f6e25e7
+pass_2_agents	12/12
+mem_after	18
+mem_sha	f6e25e7
+pass_3_agents	12/12
+mem_after	21
+mem_sha	f6e25e7
