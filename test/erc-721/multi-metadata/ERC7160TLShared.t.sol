@@ -633,13 +633,17 @@ contract ERC7160TLSharedTest is Test {
         c.addTokenUris(_strs("x"));
         vm.expectRevert(ERC7160TL.TooManySharedURIs.selector);
         c.addCollectionUri("x");
-        vm.expectRevert(ERC7160TL.TooManySharedURIs.selector);
+        // consecutive-id addTokenUris falls back to own entries when shared log is full
         c.addTokenUris(_ids(1, 2), "x");
+        assertEq(_uris(1).length, max + 2);
+        assertEq(_uris(2).length, max + 2);
+        assertEq(_uris(1)[max + 1], "x/0");
+        assertEq(_uris(2)[max + 1], "x/1");
         // own entries still work
         c.addTokenUris(1, _strs("own"));
         c.setUnpinnedFloatState(true);
         assertEq(c.tokenURI(1), "own");
-        assertEq(c.tokenURI(2), "s");
+        assertEq(c.tokenURI(2), "x/1");
     }
 
     function test_cap_sharedUris_batchRevertsAtomically() public {
@@ -1068,5 +1072,130 @@ contract ERC7160TLSharedTest is Test {
     function test_caps_unchanged() public view {
         assertEq(c.MAX_SHARED_URIS(), 1000);
         assertEq(c.MAX_TOKEN_URIS(), 1000);
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // shared entry & index resolution getters
+    /////////////////////////////////////////////////////////////////////
+
+    function test_sharedEntryGetters_and_resolveTokenUriIndex() public {
+        assertEq(c.getSharedEntryCount(), 0);
+        vm.expectRevert(ERC7160TL.SharedURIDoesntExist.selector);
+        c.getSharedEntry(0);
+
+        c.batchMint(address(this), 3, "b"); // 1..3
+        c.addTokenUris(1, _strs("own1")); // token 1 index 1 -> own ref 1
+        c.addTokenUris(_strs("all1")); // shared 0 -> ALL, appendId=false, to=3
+        c.addTokenUris(_ids(2, 3), "range"); // shared 1 -> RANGE, appendId=false, 2..3
+        c.addCollectionUri("col"); // shared 2 -> ALL, appendId=true, to=3
+        c.addTokenUris(1, _strs("own2")); // token 1 index 4 -> own ref 2
+
+        assertEq(c.getSharedEntryCount(), 3);
+
+        (uint8 scope, bool appendId, uint112 fromId, uint112 toId, string memory uri) = c.getSharedEntry(0);
+        assertEq(scope, 0);
+        assertFalse(appendId);
+        assertEq(fromId, 0);
+        assertEq(toId, 3);
+        assertEq(uri, "all1");
+
+        (scope, appendId, fromId, toId, uri) = c.getSharedEntry(1);
+        assertEq(scope, 1);
+        assertFalse(appendId);
+        assertEq(fromId, 2);
+        assertEq(toId, 3);
+        assertEq(uri, "range");
+
+        (scope, appendId, fromId, toId, uri) = c.getSharedEntry(2);
+        assertEq(scope, 0);
+        assertTrue(appendId);
+        assertEq(fromId, 0);
+        assertEq(toId, 3);
+        assertEq(uri, "col");
+
+        vm.expectRevert(ERC7160TL.SharedURIDoesntExist.selector);
+        c.getSharedEntry(3);
+
+        // token 1 uris: [0: b/0, 1: own1, 2: all1 (shared 0), 3: col/1 (shared 2), 4: own2]
+        (bool isShared, uint256 ref) = c.resolveTokenUriIndex(1, 0);
+        assertFalse(isShared);
+        assertEq(ref, 0);
+
+        (isShared, ref) = c.resolveTokenUriIndex(1, 1);
+        assertFalse(isShared);
+        assertEq(ref, 1);
+
+        (isShared, ref) = c.resolveTokenUriIndex(1, 2);
+        assertTrue(isShared);
+        assertEq(ref, 0);
+
+        (isShared, ref) = c.resolveTokenUriIndex(1, 3);
+        assertTrue(isShared);
+        assertEq(ref, 2);
+
+        (isShared, ref) = c.resolveTokenUriIndex(1, 4);
+        assertFalse(isShared);
+        assertEq(ref, 2);
+
+        // token 2 uris: [0: b/1, 1: all1 (shared 0), 2: range/0 (shared 1), 3: col/2 (shared 2)]
+        (isShared, ref) = c.resolveTokenUriIndex(2, 2);
+        assertTrue(isShared);
+        assertEq(ref, 1);
+
+        // eventless UI update flow: resolve -> inspect -> updateSharedUri
+        c.updateSharedUri(ref, "range-v2");
+        (,,,, uri) = c.getSharedEntry(ref);
+        assertEq(uri, "range-v2");
+        assertEq(_uris(2)[2], "range-v2/0");
+        assertEq(_uris(3)[2], "range-v2/1");
+
+        // out-of-range index and non-existent/burned tokens revert
+        vm.expectRevert(ERC7160TL.InvalidTokenURIIndex.selector);
+        c.resolveTokenUriIndex(1, 5);
+        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        c.resolveTokenUriIndex(99, 0);
+        c.burn(3);
+        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        c.resolveTokenUriIndex(3, 0);
+    }
+
+    function test_cap_sharedUris_rangeFallback_noSharedEvent_and_burnedReverts() public {
+        c.batchMint(address(this), 3, "b"); // 1..3
+        uint256 max = c.MAX_SHARED_URIS();
+        string[] memory batch = new string[](100);
+        for (uint256 i = 0; i < 100; i++) {
+            batch[i] = "s";
+        }
+        for (uint256 i = 0; i < max / 100; i++) {
+            c.addTokenUris(batch);
+        }
+
+        // consecutive ids fall back to own entries: no SharedUriAdded, own entries updatable per-token
+        vm.recordLogs();
+        c.addTokenUris(_ids(1, 2), "fb");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; i++) {
+            assertTrue(logs[i].topics[0] != SharedUriAdded.selector);
+        }
+        (bool isShared,) = c.resolveTokenUriIndex(1, max + 1);
+        assertFalse(isShared);
+        c.updateTokenUri(1, max + 1, "fb-1-edited");
+        assertEq(_uris(1)[max + 1], "fb-1-edited");
+        assertEq(_uris(2)[max + 1], "fb/1");
+
+        // fallback path enforces existence on burned tokens just like non-range own entries
+        c.burn(2);
+        vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
+        c.addTokenUris(_ids(1, 2, 3), "fb2");
+    }
+
+    function test_addTokenUris_collectionOverCapBeforeMint_revertsNoTokensMinted() public {
+        uint256 max = c.MAX_SHARED_URIS();
+        string[] memory batch = new string[](max + 1);
+        for (uint256 i = 0; i < max + 1; i++) {
+            batch[i] = "s";
+        }
+        vm.expectRevert(ERC7160TL.NoTokensMinted.selector);
+        c.addTokenUris(batch);
     }
 }

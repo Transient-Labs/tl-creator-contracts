@@ -39,10 +39,10 @@ Our core ERC-1155 creator contract.
 Our implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160). This brings multiple pieces of metadata to NFTs and allows token holders to pin or unpin metadata as they please. Only the contract owner/admin (or approved mint contracts) can add metadata.
 
 As of 4.2.0 there is a single ERC-7160 contract (ERC7160TLEditions was folded into it). A token's uri list is its mint uri (index 0), followed by its own entries and every shared entry that covers it, in the order they were added:
-- `addTokenUris(uint256[] tokenIds, string uri)` keeps the 4.1.2 folder naming: the token at position i in `tokenIds` gets uri/i. One token id adds an own entry `uri/0`. Consecutive ascending ids are stored as one shared range entry; any other order, or repeated ids, adds an own entry uri/i to each token.
+- `addTokenUris(uint256[] tokenIds, string uri)` keeps the 4.1.2 folder naming: the token at position i in `tokenIds` gets uri/i. One token id adds an own entry `uri/0`. Consecutive ascending ids are stored as one shared range entry (falling back to own entries if the shared log is full); any other order, or repeated ids, adds an own entry uri/i to each token.
 - `addTokenUris(string[] uris)` adds collection-wide shared uris (the old editions behavior), and `addCollectionUri(string baseUri)` adds a collection-wide folder (baseUri/tokenId).
 - Collection-wide entries only apply to tokens that existed when they were added. Tokens minted later don't see them, including when floating. Adding one before any token is minted reverts with `NoTokensMinted`.
-- `updateTokenUri(tokenId, index, newUri)` updates index 0 or one of the token's own entries; `updateSharedUri(entryId, newUri)` updates a shared entry (ids are emitted in `SharedUriAdded`).
+- `updateTokenUri(tokenId, index, newUri)` updates index 0 or one of the token's own entries; `updateSharedUri(entryId, newUri)` updates a shared entry. `resolveTokenUriIndex(tokenId, index)` maps any merged index from `tokenURIs` to `(isShared, ref)`, and `getSharedEntryCount()` / `getSharedEntry(entryId)` inspect the shared log directly without needing to index `SharedUriAdded`.
 - `addTokenUris(uint256 tokenId, string[] uris)` appends several uris, as-is, as own entries of one token in a single transaction, and emits one `MetadataUpdate`.
 - Everything is append-only, so indices never shift and pins always point at the same entry. Caps: 1000 own entries per token and 1000 shared entries.
 
@@ -66,7 +66,7 @@ As of 4.2.0, new capabilities get their own small ERC-165 interfaces instead of 
 - `IERC721TL` (`src/erc-721/IERC721TL.sol`, `0xd294c531`) is frozen and must not change. ERC721TL and ERC7160TL keep reporting it.
 - `IERC721TLSupply` (`src/erc-721/IERC721TLSupply.sol`, `0x62b7a7e8`): `totalSupply`, `totalMinted`, `totalBurned`. Reported by ERC721TL, ERC7160TL and TRACE.
 - `IERC721TLRendering` (`src/erc-721/IERC721TLRendering.sol`, `0xe1eaebb3`): `setRenderingContract`, `renderingContract`, `lockRenderingContract`, `renderingContractLocked`, and the `RenderingContractLocked` event. Reported by ERC721TL only.
-- `IERC7160TL` (`src/erc-721/multi-metadata/IERC7160TL.sol`, `0x2ccc09f4`): the TL-specific ERC-7160 writes (`addTokenUris` overloads, `addCollectionUri`, `updateTokenUri`, `updateSharedUri`, `setUnpinnedFloatState`), the `SharedUriAdded` event, and the `MAX_TOKEN_URIS` / `MAX_SHARED_URIS` getters. Reported by ERC7160TL only. The standard `IERC7160` (`0x06e1bc5b`) is unchanged.
+- `IERC7160TL` (`src/erc-721/multi-metadata/IERC7160TL.sol`, `0x33fccb0e`): the TL-specific ERC-7160 writes (`addTokenUris` overloads, `addCollectionUri`, `updateTokenUri`, `updateSharedUri`, `setUnpinnedFloatState`), shared-log inspection (`resolveTokenUriIndex`, `getSharedEntryCount`, `getSharedEntry`), the `SharedUriAdded` event, and the `MAX_TOKEN_URIS` / `MAX_SHARED_URIS` getters. Reported by ERC7160TL only. The standard `IERC7160` (`0x06e1bc5b`) is unchanged.
 
 ## Proxy Deployments
 We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for creators to deploy contracts in a cheap and immutable way. Non-upgradeable [ERC-1967](https://eips.ethereum.org/EIPS/eip-1967) proxies can also be used. These contracts are not meant to be upgraded as changes may not be upgrade friendly (i.e. storage layout may break between versions).

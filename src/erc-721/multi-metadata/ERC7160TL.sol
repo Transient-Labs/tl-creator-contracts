@@ -387,11 +387,11 @@ contract ERC7160TL is
     /// @notice Function to add token uris from a folder
     /// @dev The token at position i in `tokenIds` gets the uri baseUri/i (its folder index), as in 4.1.2.
     ///      One token id: appends an own entry `baseUri/0` to that token.
-    ///      Consecutive ascending token ids: appends ONE shared RANGE entry (appendId == false), so each token
-    ///      resolves to baseUri/(tokenId - first). Any other order, or repeated ids: appends an own entry
-    ///      `baseUri/i` to each token, one per position.
-    /// @dev Single id and own-entry paths require the token to exist (burned ids revert). For consecutive ids,
-    ///      each id only has to have been minted (0 < id <= totalMinted); burned ids don't revert.
+    ///      Consecutive ascending token ids: appends ONE shared RANGE entry (appendId == false) unless the shared log
+    ///      is full, in which case it falls back to own entries `baseUri/i`, so each token resolves to
+    ///      baseUri/(tokenId - first). Any other order, or repeated ids: appends an own entry `baseUri/i` to each token.
+    /// @dev Single id and own-entry paths require the token to exist (burned ids revert). For consecutive ids stored as
+    ///      a RANGE entry, each id only has to have been minted (0 < id <= totalMinted); burned ids don't revert.
     /// @dev No trailing slash on the base uri
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @param tokenIds Array of token ids that get metadata added to them
@@ -421,7 +421,8 @@ contract ERC7160TL is
             if (tokenIds[i] == 0 || tokenIds[i] > counter) revert TokenDoesntExist();
             if (tokenIds[i] != first + i) isRange = false;
         }
-        if (isRange) {
+        // shared log full -> fall through to own entries; baseUri/i names the same files as the range path
+        if (isRange && _sharedEntries.length < MAX_SHARED_URIS) {
             _pushSharedEntry(SCOPE_RANGE, false, baseUri, first, last);
             emit BatchMetadataUpdate(first, last);
             return;
@@ -443,14 +444,17 @@ contract ERC7160TL is
     /// @param tokenUris Array of token uris to add
     function addTokenUris(string[] calldata tokenUris) external {
         _checkMetadataAdder();
-        if (tokenUris.length == 0) revert EmptyTokenURIs();
+        uint256 numUris = tokenUris.length;
+        if (numUris == 0) revert EmptyTokenURIs();
+        for (uint256 i = 0; i < numUris; ++i) {
+            if (bytes(tokenUris[i]).length == 0) revert EmptyTokenURI();
+        }
         // snapshot: ALL entries only cover tokens minted so far
         uint256 counter = _counter;
-        for (uint256 i = 0; i < tokenUris.length; ++i) {
-            if (bytes(tokenUris[i]).length == 0) revert EmptyTokenURI();
+        if (counter == 0) revert NoTokensMinted();
+        for (uint256 i = 0; i < numUris; ++i) {
             _pushSharedEntry(SCOPE_ALL, false, tokenUris[i], 0, counter);
         }
-        if (counter == 0) revert NoTokensMinted(); // after input checks, so bad uris keep their own errors
         _emitAllMetadataUpdate();
     }
 
@@ -515,7 +519,7 @@ contract ERC7160TL is
 
     /// @notice Function to update a shared entry's uri (scope and appendId are unchanged)
     /// @dev Requires owner or admin
-    /// @param entryId The shared entry id (see SharedUriAdded)
+    /// @param entryId The shared entry id (see SharedUriAdded, resolveTokenUriIndex, or getSharedEntry)
     /// @param newUri The new uri
     function updateSharedUri(uint256 entryId, string calldata newUri) external onlyRoleOrOwner(ADMIN_ROLE) {
         if (bytes(newUri).length == 0) revert EmptyTokenURI();
@@ -528,6 +532,28 @@ contract ERC7160TL is
             // ALL: only tokens minted when the entry was added (1..toTokenId) are affected
             emit BatchMetadataUpdate(1, entry.toTokenId);
         }
+    }
+
+    /// @inheritdoc IERC7160TL
+    function resolveTokenUriIndex(uint256 tokenId, uint256 index) external view returns (bool isShared, uint256 ref) {
+        _requireExists(tokenId);
+        return _resolveIndex(tokenId, index);
+    }
+
+    /// @inheritdoc IERC7160TL
+    function getSharedEntryCount() external view returns (uint256) {
+        return _sharedEntries.length;
+    }
+
+    /// @inheritdoc IERC7160TL
+    function getSharedEntry(uint256 entryId)
+        external
+        view
+        returns (uint8 scope, bool appendId, uint112 fromTokenId, uint112 toTokenId, string memory uri)
+    {
+        if (entryId >= _sharedEntries.length) revert SharedURIDoesntExist();
+        SharedEntry storage entry = _sharedEntries[entryId];
+        return (entry.scope, entry.appendId, entry.fromTokenId, entry.toTokenId, entry.uri);
     }
 
     /// @inheritdoc IERC7160

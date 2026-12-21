@@ -37,7 +37,7 @@ contract InterfacesTest is Test {
         assertEq(type(IERC721TL).interfaceId, bytes4(0xd294c531)); // frozen
         assertEq(type(IERC721TLSupply).interfaceId, bytes4(0x62b7a7e8));
         assertEq(type(IERC721TLRendering).interfaceId, bytes4(0xe1eaebb3));
-        assertEq(type(IERC7160TL).interfaceId, bytes4(0x2ccc09f4));
+        assertEq(type(IERC7160TL).interfaceId, bytes4(0x33fccb0e));
         assertEq(type(IERC7160).interfaceId, bytes4(0x06e1bc5b));
         assertEq(type(IMutableMetadata).interfaceId, bytes4(0xa5edeaad));
     }
@@ -111,6 +111,12 @@ contract InterfacesTest is Test {
         m.setUnpinnedFloatState(true);
         assertEq(m.MAX_TOKEN_URIS(), 1000);
         assertEq(m.MAX_SHARED_URIS(), 1000);
+        assertEq(m.getSharedEntryCount(), 3);
+        (,,,, string memory sharedUri) = m.getSharedEntry(0);
+        assertEq(sharedUri, "a2");
+        (bool isShared, uint256 ref) = m.resolveTokenUriIndex(1, 3);
+        assertTrue(isShared);
+        assertEq(ref, 0);
         (, string[] memory got,) = erc7160.tokenURIs(1);
         assertEq(got.length, 6);
     }
