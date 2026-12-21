@@ -10,6 +10,8 @@ import {Initializable} from "@openzeppelin-contracts-5.6.1/proxy/utils/Initializ
 import {OwnableAccessControlUpgradeable} from "src/lib/OwnableAccessControlUpgradeable.sol";
 import {ITLNftDelegationRegistry} from "src/interfaces/ITLNftDelegationRegistry.sol";
 import {MockERC20} from "../../utils/MockERC20.sol";
+import {MockNoReturnERC20, MockReturnFalseERC20} from "../../utils/MockNonStandardERC20.sol";
+import {SafeERC20} from "@openzeppelin-contracts-5.6.1/token/ERC20/utils/SafeERC20.sol";
 import {MockERC721} from "../../utils/MockERC721.sol";
 import {MockTransferValidator} from "../../utils/MockTransferValidator.sol";
 
@@ -3283,5 +3285,17 @@ contract ERC7160TLTest is Test {
         assertEq(coin.balanceOf(address(tokenContract)), 0);
         assertEq(coin.balanceOf(address(420)), 1000);
         assertEq(nft.ownerOf(1), address(420));
+    }
+
+    /// @notice withdrawERC20 works for tokens that return no value (USDT) and reverts on a false return
+    function test_withdrawERC20_nonStandardTokens() public {
+        MockNoReturnERC20 noReturnCoin = new MockNoReturnERC20(address(tokenContract), 1000);
+        tokenContract.withdrawERC20(address(noReturnCoin), 1000, address(420));
+        assertEq(noReturnCoin.balanceOf(address(tokenContract)), 0);
+        assertEq(noReturnCoin.balanceOf(address(420)), 1000);
+
+        MockReturnFalseERC20 falseCoin = new MockReturnFalseERC20(address(tokenContract), 1000);
+        vm.expectRevert(abi.encodeWithSelector(SafeERC20.SafeERC20FailedOperation.selector, address(falseCoin)));
+        tokenContract.withdrawERC20(address(falseCoin), 1000, address(420));
     }
 }

@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {IERC4906} from "@openzeppelin-contracts-5.6.1/interfaces/IERC4906.sol";
 import {Strings} from "@openzeppelin-contracts-5.6.1/utils/Strings.sol";
 import {IERC20} from "@openzeppelin-contracts-5.6.1/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin-contracts-5.6.1/token/ERC20/utils/SafeERC20.sol";
 import {
     ERC721Upgradeable,
     IERC165,
@@ -724,8 +725,7 @@ contract ERC7160TL is
 
     /// @inheritdoc ICreatorBase
     function withdrawERC20(address currency, uint256 amount, address recipient) external onlyRoleOrOwner(ADMIN_ROLE) {
-        // slither-disable-next-line unchecked-transfer
-        IERC20(currency).transfer(recipient, amount);
+        SafeERC20.safeTransfer(IERC20(currency), recipient, amount);
     }
 
     /// @inheritdoc ICreatorBase
