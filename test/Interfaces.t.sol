@@ -8,7 +8,6 @@ import {TRACE} from "src/erc-721/trace/TRACE.sol";
 import {ERC1155TL} from "src/erc-1155/ERC1155TL.sol";
 import {IERC721TL} from "src/erc-721/IERC721TL.sol";
 import {IERC721TLSupply} from "src/erc-721/IERC721TLSupply.sol";
-import {IERC721TLRendering} from "src/erc-721/IERC721TLRendering.sol";
 import {IERC7160TL} from "src/erc-721/multi-metadata/IERC7160TL.sol";
 import {IERC7160} from "src/interfaces/IERC7160.sol";
 import {IMutableMetadata} from "src/interfaces/IMutableMetadata.sol";
@@ -36,17 +35,16 @@ contract InterfacesTest is Test {
     function test_interfaceIds_hardcoded() public pure {
         assertEq(type(IERC721TL).interfaceId, bytes4(0xd294c531)); // frozen
         assertEq(type(IERC721TLSupply).interfaceId, bytes4(0x62b7a7e8));
-        assertEq(type(IERC721TLRendering).interfaceId, bytes4(0xe1eaebb3));
         assertEq(type(IERC7160TL).interfaceId, bytes4(0x33fccb0e));
         assertEq(type(IERC7160).interfaceId, bytes4(0x06e1bc5b));
-        assertEq(type(IMutableMetadata).interfaceId, bytes4(0xa5edeaad));
+        assertEq(type(IMutableMetadata).interfaceId, bytes4(0x34081aa0));
     }
 
     function test_erc721_interfaces() public view {
         assertTrue(erc721.supportsInterface(0xd294c531)); // IERC721TL (frozen)
         assertTrue(erc721.supportsInterface(type(IERC721TLSupply).interfaceId));
-        assertTrue(erc721.supportsInterface(type(IERC721TLRendering).interfaceId));
-        assertTrue(erc721.supportsInterface(0xa5edeaad)); // IMutableMetadata
+        assertTrue(erc721.supportsInterface(type(IMutableMetadata).interfaceId));
+        assertTrue(erc721.supportsInterface(0xa5edeaad)); // IMutableMetadata (old)
         assertTrue(erc721.supportsInterface(0x2464f17b)); // IStory
         assertTrue(erc721.supportsInterface(0x0d23ecb9)); // IStory (old)
         assertFalse(erc721.supportsInterface(type(IERC7160TL).interfaceId));
@@ -60,8 +58,8 @@ contract InterfacesTest is Test {
         assertTrue(erc7160.supportsInterface(0x06e1bc5b)); // IERC7160
         assertTrue(erc7160.supportsInterface(0x2464f17b)); // IStory
         assertTrue(erc7160.supportsInterface(0x0d23ecb9)); // IStory (old)
-        assertFalse(erc7160.supportsInterface(type(IERC721TLRendering).interfaceId));
-        assertFalse(erc7160.supportsInterface(0xa5edeaad)); // IMutableMetadata
+        assertFalse(erc7160.supportsInterface(type(IMutableMetadata).interfaceId));
+        assertFalse(erc7160.supportsInterface(0xa5edeaad)); // IMutableMetadata (old)
     }
 
     function test_trace_interfaces() public view {
@@ -70,7 +68,7 @@ contract InterfacesTest is Test {
         assertTrue(trace.supportsInterface(0x2464f17b)); // IStory
         assertTrue(trace.supportsInterface(0x0d23ecb9)); // IStory (old)
         assertFalse(trace.supportsInterface(0xd294c531)); // IERC721TL
-        assertFalse(trace.supportsInterface(type(IERC721TLRendering).interfaceId));
+        assertFalse(trace.supportsInterface(type(IMutableMetadata).interfaceId));
         assertFalse(trace.supportsInterface(type(IERC7160TL).interfaceId));
     }
 
@@ -78,7 +76,7 @@ contract InterfacesTest is Test {
         assertTrue(erc1155.supportsInterface(0x83b61254)); // IERC1155TL
         assertTrue(erc1155.supportsInterface(0x0d23ecb9)); // IStory (old)
         assertFalse(erc1155.supportsInterface(type(IERC721TLSupply).interfaceId));
-        assertFalse(erc1155.supportsInterface(type(IERC721TLRendering).interfaceId));
+        assertFalse(erc1155.supportsInterface(type(IMutableMetadata).interfaceId));
         assertFalse(erc1155.supportsInterface(type(IERC7160TL).interfaceId));
         assertFalse(erc1155.supportsInterface(0xd294c531)); // IERC721TL
     }
@@ -92,9 +90,9 @@ contract InterfacesTest is Test {
         assertEq(s.totalMinted(), 1);
         assertEq(s.totalBurned(), 1);
 
-        IERC721TLRendering r = IERC721TLRendering(address(erc721));
+        IMutableMetadata r = IMutableMetadata(address(erc721));
         r.setRenderingContract(address(0x1234));
-        assertEq(address(r.renderingContract()), address(0x1234));
+        assertEq(address(erc721.renderingContract()), address(0x1234));
         r.lockRenderingContract();
         assertTrue(r.renderingContractLocked());
 

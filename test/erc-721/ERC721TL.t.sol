@@ -187,7 +187,8 @@ contract ERC721TLTest is Test {
         assertTrue(tokenContract.supportsInterface(0x3397523a)); // ICreatorBase
         assertTrue(tokenContract.supportsInterface(0xad0d7f6c)); // ICreatorToken
         assertTrue(tokenContract.supportsInterface(0xd294c531)); // IERC721TL
-        assertTrue(tokenContract.supportsInterface(0xa5edeaad)); // IMutableMetadata
+        assertTrue(tokenContract.supportsInterface(0x34081aa0)); // IMutableMetadata
+        assertTrue(tokenContract.supportsInterface(0xa5edeaad)); // IMutableMetadata (old)
         assertTrue(tokenContract.supportsInterface(0x2464f17b)); // IStory
         assertTrue(tokenContract.supportsInterface(0x0d23ecb9)); // IStory (old)
         assertTrue(tokenContract.supportsInterface(0x01ffc9a7)); // ERC-165
@@ -2002,9 +2003,9 @@ contract ERC721TLTest is Test {
         tokenContract.lockRenderingContract();
         assertTrue(tokenContract.renderingContractLocked());
 
-        vm.expectRevert(ERC721TL.RenderingContractIsLocked.selector);
+        vm.expectRevert(IMutableMetadata.RenderingContractIsLocked.selector);
         tokenContract.setRenderingContract(address(0));
-        vm.expectRevert(ERC721TL.RenderingContractIsLocked.selector);
+        vm.expectRevert(IMutableMetadata.RenderingContractIsLocked.selector);
         tokenContract.lockRenderingContract();
         assertEq(address(tokenContract.renderingContract()), renderer);
         assertEq(tokenContract.tokenURI(1), "renderingContract/1");
@@ -2016,7 +2017,7 @@ contract ERC721TLTest is Test {
     function test_lockRenderingContract_zeroAddress() public {
         tokenContract.mint(address(this), "uri");
         tokenContract.lockRenderingContract();
-        vm.expectRevert(ERC721TL.RenderingContractIsLocked.selector);
+        vm.expectRevert(IMutableMetadata.RenderingContractIsLocked.selector);
         tokenContract.setRenderingContract(address(1));
         assertEq(tokenContract.tokenURI(1), "uri");
     }

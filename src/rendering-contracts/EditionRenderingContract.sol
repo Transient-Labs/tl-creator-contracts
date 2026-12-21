@@ -8,15 +8,14 @@ import {IRenderingContract} from "../interfaces/IRenderingContract.sol";
 /// @title Edition Rendering Contract
 /// @notice A rendering contract that returns a single uri for ERC-721 editions
 /// @dev Deployable directly or as an ERC-1167 minimal proxy clone (call `initialize` after cloning)
-/// @dev EXTENDING: this contract is meant to be inherited. External functions are `public virtual`, storage is
-///      `internal`, and the hooks `_tokenURI`, `_checkNftContract`, `_setUri` and
-///      `__EditionRenderingContract_init` are `internal virtual`. A child contract can:
+/// @dev EXTENDING: this contract is meant to be inherited. Storage is `internal`, and the hooks `_tokenURI`, `_setUri` and
+///      `__EditionRenderingContract_init` are `internal virtual`. The caller check is not overridable: `tokenURI`
+///      and `_checkNftContract` are not virtual, so only the nft contract can call `tokenURI`. A child contract can:
 ///        - write its own initializer that calls `__EditionRenderingContract_init(...)` (guarded by
 ///          `initializer`) to add its own setup. If it keeps the parent `initialize`, callers can still use it.
 ///          If the child's extra setup is mandatory, override the parent `initialize(...)` and make it revert,
 ///          so a clone cannot be front-run by calling the parent initializer before the child's setup;
-///        - override `_tokenURI` to change what is returned without touching the nft-contract caller check;
-///        - override `_checkNftContract` to change who may call `tokenURI`;
+///        - override `_tokenURI` to change what is returned (the nft-contract caller check always runs first);
 ///        - override `supportsInterface` and call `super.supportsInterface(interfaceId)` to add interface ids.
 ///      Child storage must be appended after the parent storage; don't reorder parent variables.
 /// @author mpeyfuss
@@ -81,7 +80,7 @@ contract EditionRenderingContract is Initializable, IRenderingContract {
 
     /// @inheritdoc IRenderingContract
     /// @dev Checks the caller with `_checkNftContract`, then returns `_tokenURI(tokenId)`
-    function tokenURI(uint256 tokenId) public view virtual returns (string memory) {
+    function tokenURI(uint256 tokenId) public view returns (string memory) {
         _checkNftContract();
         return _tokenURI(tokenId);
     }
@@ -109,8 +108,8 @@ contract EditionRenderingContract is Initializable, IRenderingContract {
     /////////////////////////////////////////////////////////////////////
 
     /// @notice Reverts unless the caller is the nft contract this renderer serves
-    /// @dev Override to change who may call `tokenURI`
-    function _checkNftContract() internal view virtual {
+    /// @dev Not virtual: children can't change who may call `tokenURI`
+    function _checkNftContract() internal view {
         if (msg.sender != nftContract) revert NotNftContract();
     }
 

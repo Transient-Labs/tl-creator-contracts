@@ -65,7 +65,7 @@ Renderer state changes are gated by deferring to the served NFT: the caller must
 As of 4.2.0, new capabilities get their own small ERC-165 interfaces instead of extending `IERC721TL`:
 - `IERC721TL` (`src/erc-721/IERC721TL.sol`, `0xd294c531`) is frozen and must not change. ERC721TL and ERC7160TL keep reporting it.
 - `IERC721TLSupply` (`src/erc-721/IERC721TLSupply.sol`, `0x62b7a7e8`): `totalSupply`, `totalMinted`, `totalBurned`. Reported by ERC721TL, ERC7160TL and TRACE.
-- `IERC721TLRendering` (`src/erc-721/IERC721TLRendering.sol`, `0xe1eaebb3`): `setRenderingContract`, `renderingContract`, `lockRenderingContract`, `renderingContractLocked`, and the `RenderingContractLocked` event. Reported by ERC721TL only.
+- `IMutableMetadata` (`src/interfaces/IMutableMetadata.sol`, `0x34081aa0`) gains `lockRenderingContract`, `renderingContractLocked`, the `RenderingContractLocked` event and the `RenderingContractIsLocked` error. ERC721TL reports the new id and the previous id `0xa5edeaad`, since it still implements everything in the previous version. Locking only freezes which rendering contract is used, not the renderer's own settings or `updateTokenUri`.
 - `IERC7160TL` (`src/erc-721/multi-metadata/IERC7160TL.sol`, `0x33fccb0e`): the TL-specific ERC-7160 writes (`addTokenUris` overloads, `addCollectionUri`, `updateTokenUri`, `updateSharedUri`, `setUnpinnedFloatState`), shared-log inspection (`resolveTokenUriIndex`, `getSharedEntryCount`, `getSharedEntry`), the `SharedUriAdded` event, and the `MAX_TOKEN_URIS` / `MAX_SHARED_URIS` getters. Reported by ERC7160TL only. The standard `IERC7160` (`0x06e1bc5b`) is unchanged.
 
 ## Proxy Deployments
@@ -76,7 +76,7 @@ We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for
 2. Run `make install` or `make update`
 3. Run `make test-*`
 
-Compiler settings are in `foundry.toml`: solc 0.8.30 with the optimizer on and a single `optimizer_runs = 800` for every contract. 800 keeps ERC7160TL, the largest contract, under the 24,576-byte limit with margin to spare.
+Compiler settings are in `foundry.toml`: solc 0.8.30 with the optimizer on and `optimizer_runs = 2000` for every contract except ERC7160TL, which is compiled at 800 runs (via `compilation_restrictions`) to stay under the 24,576-byte EIP-170 limit. Verify ERC7160TL deployments with 800 runs and everything else with 2000.
 
 ## Building InitCode for the TL Universal Deployer
 1. Navigate the the contract type you want to deploy

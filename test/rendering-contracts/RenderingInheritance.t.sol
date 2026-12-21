@@ -49,7 +49,8 @@ contract ChildStandardRenderer is StandardRenderingContract {
     }
 }
 
-/// @dev Child of EditionRenderingContract that overrides the caller gate so anyone may call tokenURI.
+/// @dev Child of EditionRenderingContract with its own initializer and a _tokenURI override.
+///      The caller gate (`tokenURI`, `_checkNftContract`) is not virtual, so it can't be overridden.
 contract ChildEditionRenderer is EditionRenderingContract {
     constructor(bool disable) EditionRenderingContract(disable) {}
 
@@ -57,15 +58,16 @@ contract ChildEditionRenderer is EditionRenderingContract {
         __EditionRenderingContract_init(initNftContract, initUri);
     }
 
-    function _checkNftContract() internal view virtual override {}
-
     function _tokenURI(uint256 tokenId) internal view virtual override returns (string memory) {
         return string(abi.encodePacked(super._tokenURI(tokenId), "?edition"));
     }
 }
 
-/// @dev Child of GenArtRenderingContract that also lets EXTRA_SENDER call the setters.
+/// @dev Child of GenArtRenderingContract that adds its own setter for EXTRA_SENDER, reusing the internal setter.
+///      `_isApprovedSender` and the parent setters are not virtual, so the parent's caller checks can't be changed.
 contract ChildGenArtRenderer is GenArtRenderingContract {
+    error NotExtraSender();
+
     address public immutable EXTRA_SENDER;
 
     constructor(bool disable, address extraSender) GenArtRenderingContract(disable) {
@@ -83,14 +85,17 @@ contract ChildGenArtRenderer is GenArtRenderingContract {
         return _extraMarker;
     }
 
-    function _isApprovedSender(address sender) internal view virtual override returns (bool) {
-        return sender == EXTRA_SENDER || super._isApprovedSender(sender);
+    /// @dev The child's own entry point does its own caller check
+    function extraSetBaseUri(string calldata newBaseUri) external {
+        if (msg.sender != EXTRA_SENDER) revert NotExtraSender();
+        _setBaseUri(newBaseUri);
     }
 }
 
 contract RenderingInheritanceTest is Test {
     event BaseUriSet(string baseUri);
     event UriSet(string uri);
+    event BatchMetadataUpdate(uint256 _fromTokenId, uint256 _toTokenId);
 
     ERC721TL public nft;
     address public constant EXTRA = address(0xE47A);
@@ -216,7 +221,7 @@ contract RenderingInheritanceTest is Test {
     // EditionRenderingContract child
     /////////////////////////////////////////////////////////////////////
 
-    function test_editionChild_initOverrideAndOpenGate() public {
+    function test_editionChild_initAndTokenURIOverride() public {
         ChildEditionRenderer child = new ChildEditionRenderer(false);
 
         vm.expectEmit(true, true, true, true, address(child));
@@ -225,7 +230,10 @@ contract RenderingInheritanceTest is Test {
 
         assertEq(child.nftContract(), address(nft));
         assertEq(child.getUri(), "ipfs://edition");
-        // gate overridden to allow any caller
+        // gate can't be overridden: only the nft contract may call tokenURI
+        vm.expectRevert(EditionRenderingContract.NotNftContract.selector);
+        child.tokenURI(1);
+        vm.prank(address(nft));
         assertEq(child.tokenURI(1), "ipfs://edition?edition");
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
@@ -240,7 +248,7 @@ contract RenderingInheritanceTest is Test {
     // GenArtRenderingContract child
     /////////////////////////////////////////////////////////////////////
 
-    function test_genArtChild_initChainingAndApprovedSenderOverride() public {
+    function test_genArtChild_initChainingAndOwnSetter() public {
         ChildGenArtRenderer child = new ChildGenArtRenderer(false, EXTRA);
         child.initialize(address(nft), "https://render-gen-art.com", 42);
         nft.setRenderingContract(address(child));
@@ -250,10 +258,24 @@ contract RenderingInheritanceTest is Test {
         assertEq(child.getActiveScriptVersion(), 1);
         assertEq(child.extraMarker(), 42);
 
-        // extra sender allowed by the override
+        // extra sender can use the child's own setter, which refreshes metadata through the internal setter
+        vm.expectEmit(true, true, true, true, address(nft));
+        emit BatchMetadataUpdate(1, 2);
+        vm.expectEmit(true, true, true, true, address(child));
+        emit BaseUriSet("ipfs://extra-cid");
         vm.prank(EXTRA);
-        child.setBaseUri("ipfs://extra-cid");
+        child.extraSetBaseUri("ipfs://extra-cid");
         assertEq(nft.tokenURI(1), "ipfs://extra-cid/1");
+
+        // but not the parent setters, whose caller check can't be overridden
+        vm.prank(EXTRA);
+        vm.expectRevert(GenArtRenderingContract.NotApprovedSender.selector);
+        child.setBaseUri("ipfs://nope");
+
+        // and others can't use the child's setter
+        vm.prank(address(0xBEEF));
+        vm.expectRevert(ChildGenArtRenderer.NotExtraSender.selector);
+        child.extraSetBaseUri("ipfs://nope");
 
         // owner still allowed via super
         child.setScriptUri("ipfs://script");

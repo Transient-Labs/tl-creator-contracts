@@ -21,7 +21,6 @@ import {ITLNftDelegationRegistry} from "../interfaces/ITLNftDelegationRegistry.s
 import {ITransferValidator} from "../interfaces/ITransferValidator.sol";
 import {IERC721TL} from "./IERC721TL.sol";
 import {IERC721TLSupply} from "./IERC721TLSupply.sol";
-import {IERC721TLRendering} from "./IERC721TLRendering.sol";
 
 /// @title ERC721TL.sol
 /// @notice Sovereign ERC-721 Creator Contract with Mutable Metadata and Story Inscriptions
@@ -35,7 +34,6 @@ contract ERC721TL is
     ICreatorToken,
     IERC721TL,
     IERC721TLSupply,
-    IERC721TLRendering,
     IMutableMetadata,
     IStory,
     IERC4906
@@ -78,10 +76,6 @@ contract ERC721TL is
     BatchMint[] private _batchMints; // dynamic array for batch mints
 
     /////////////////////////////////////////////////////////////////////
-    // Events
-    /////////////////////////////////////////////////////////////////////
-
-    /////////////////////////////////////////////////////////////////////
     // Custom Errors
     /////////////////////////////////////////////////////////////////////
 
@@ -114,9 +108,6 @@ contract ERC721TL is
 
     /// @dev Supply locked from minting more
     error SupplyIsLocked();
-
-    /// @dev Rendering contract is locked and can't be changed
-    error RenderingContractIsLocked();
 
     /////////////////////////////////////////////////////////////////////
     // Constructor
@@ -349,11 +340,7 @@ contract ERC721TL is
 
     /// @inheritdoc IMutableMetadata
     /// @dev Reverts once the rendering contract has been locked
-    function setRenderingContract(address newRenderingContract)
-        external
-        override(IMutableMetadata, IERC721TLRendering)
-        onlyRoleOrOwner(ADMIN_ROLE)
-    {
+    function setRenderingContract(address newRenderingContract) external onlyRoleOrOwner(ADMIN_ROLE) {
         if (renderingContractLocked) revert RenderingContractIsLocked();
         renderingContract = IRenderingContract(newRenderingContract);
         if (_counter > 0) {
@@ -362,9 +349,7 @@ contract ERC721TL is
         }
     }
 
-    /// @notice Function to permanently lock the rendering contract (including locking it to the zero address)
-    /// @dev Requires owner or admin. This only freezes which rendering contract is used, not the
-    ///      rendering contract's own settings or uris stored in this contract.
+    /// @inheritdoc IMutableMetadata
     function lockRenderingContract() external onlyRoleOrOwner(ADMIN_ROLE) {
         if (renderingContractLocked) revert RenderingContractIsLocked();
         renderingContractLocked = true;
@@ -516,11 +501,10 @@ contract ERC721TL is
     {
         return (ERC721Upgradeable.supportsInterface(interfaceId) || ERC2981TLUpgradeable.supportsInterface(interfaceId)
                 || interfaceId == 0x49064906 // ERC-4906
-                || interfaceId == type(IMutableMetadata).interfaceId || interfaceId == type(ICreatorBase).interfaceId
-                || interfaceId == type(ICreatorToken).interfaceId || interfaceId == type(IStory).interfaceId
-                || interfaceId == 0x0d23ecb9 // previous story contract version that is still supported
-                || interfaceId == type(IERC721TL).interfaceId || interfaceId == type(IERC721TLSupply).interfaceId
-                || interfaceId == type(IERC721TLRendering).interfaceId);
+                || interfaceId == type(IMutableMetadata).interfaceId || interfaceId == 0xa5edeaad // previous mutable metadata version that is still supported
+                || interfaceId == type(ICreatorBase).interfaceId || interfaceId == type(ICreatorToken).interfaceId
+                || interfaceId == type(IStory).interfaceId || interfaceId == 0x0d23ecb9 // previous story contract version that is still supported
+                || interfaceId == type(IERC721TL).interfaceId || interfaceId == type(IERC721TLSupply).interfaceId);
     }
 
     /////////////////////////////////////////////////////////////////////
