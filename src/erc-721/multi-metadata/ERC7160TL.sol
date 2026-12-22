@@ -24,20 +24,11 @@ import {IERC7160TL} from "./IERC7160TL.sol";
 
 /// @title ERC7160TL.sol
 /// @notice Sovereign ERC-7160 Creator Contract with Story Inscriptions
-/// @dev A token's uri list (as returned by tokenURIs) is:
-///        index 0: the uri set at mint (per-token uri or batch base uri / offset)
-///        then every uri added for the token, in the order they were added.
-///      The add function decides how a uri is stored:
-///        - `addTokenUris` (same as 4.1.2) takes any token ids and stores a one-slot ref per token. The token at
-///          position i gets the uri baseUri/i.
-///        - `addUriToRange` and `addTokenUrisToRange` take a range of token ids and store one range entry, so their
-///          cost doesn't grow with the number of tokens. Every token gets the same uri, or baseUri/i, respectively.
-///          Pinning has to scan the range entries, so they are capped at MAX_URI_RANGES.
-///      Refs record how many ranges existed when they were added, which is what orders the merge with ranges.
-///      Everything is append-only, so a uri's index never changes. Pins store a stable reference (ref index or
-///      range id) rather than a merged position.
-///      Any uri can be updated for one token (`updateTokenUri`, stored in updatedUris on top of the stored uri).
-///      An added uri can also be updated for every token of its add call (`updateSharedUri`, edits the stored uri).
+/// @dev A token's uri list (as returned by tokenURIs) is its mint uri at index 0, then every uri added to the token, in
+///      the order they were added. Uris can be updated but never removed or reordered, so an index always points to the
+///      same entry, and a pin is just an index.
+/// @dev Each add call stores one folder URI. Entries reference that folder and their file number.
+///      A correction gives just that entry its own URI. Later corrections reuse the same storage.
 /// @author mpeyfuss
 /// @custom:version 4.2.0
 contract ERC7160TL is
@@ -65,22 +56,19 @@ contract ERC7160TL is
         string baseUri;
     }
 
-    /// @dev Struct for a token's own reference to a folder uri (addTokenUris)
+    /// @dev Struct for a uri that was added to a token
     /// @dev Packs into a single slot
-    struct TokenUriRef {
-        uint64 baseUriIndex; // index into _baseUris
-        uint64 folderIndex;
-        uint64 rangeCount; // number of ranges when the ref was added (orders the merge with ranges)
+    struct AddedUri {
+        uint128 storedUriIndex; // index into _storedUris
+        uint128 file; // file name in the stored folder uri, or NO_FILE if the stored uri is used as-is
     }
 
     /// @dev Struct for holding per-token ERC-7160 data
-    /// @dev pinned, pinnedRange and pinRef pack into a single slot
+    /// @dev pinned and pinnedIndex pack into a single slot
     struct MultiMetadata {
         bool pinned;
-        bool pinnedRange; // true: pinRef is a range id, false: pinRef is a ref index (0 = mint uri, i = refs[i - 1])
-        uint32 pinRef;
-        TokenUriRef[] refs;
-        mapping(uint256 => string) updatedUris; // entry key => this token's own version of an added uri
+        uint248 pinnedIndex; // index in tokenURIs
+        AddedUri[] addedUris; // index i in tokenURIs is addedUris[i - 1], since index 0 is the mint uri
     }
 
     /// @dev String representation of uint256
@@ -94,10 +82,11 @@ contract ERC7160TL is
     /////////////////////////////////////////////////////////////////////
 
     string public constant VERSION = "4.2.0";
-    uint256 public constant MAX_TOKEN_URIS = 1000; // max refs per token
-    uint256 public constant MAX_URI_RANGES = 365; // max range entries for the contract, limits the scan in pinTokenURI
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
     bytes32 public constant APPROVED_MINT_CONTRACT = keccak256("APPROVED_MINT_CONTRACT");
+    /// @notice Maximum number of URIs per token in addition to its mint URI.
+    uint256 public constant MAX_ADDITIONAL_URIS = 512;
+    uint128 private constant NO_FILE = type(uint128).max;
     uint256 private _counter; // token ids
     uint256 private _burnCounter; // total burned token count
     bool public storyEnabled;
@@ -109,8 +98,7 @@ contract ERC7160TL is
     mapping(uint256 => string) private _tokenUris;
     mapping(uint256 => MultiMetadata) private _multiMetadatas;
     BatchMint[] private _batchMints; // dynamic array for batch mints
-    string[] private _baseUris; // folder uris from addTokenUris
-    UriRange[] private _uriRanges; // append-only range entries (addUriToRange and addTokenUrisToRange)
+    string[] private _storedUris; // one per folder, plus one per individually corrected added entry
 
     /////////////////////////////////////////////////////////////////////
     // Custom Errors
@@ -118,12 +106,6 @@ contract ERC7160TL is
 
     /// @dev Token uri is an empty string
     error EmptyTokenURI();
-
-    /// @dev Token already has MAX_TOKEN_URIS refs
-    error TooManyTokenURIs();
-
-    /// @dev Contract already has MAX_URI_RANGES ranges
-    error TooManyURIRanges();
 
     /// @dev Mint to zero address
     error MintToZeroAddress();
@@ -145,6 +127,9 @@ contract ERC7160TL is
 
     /// @dev No tokens in tokenIds array
     error NoTokensSpecified();
+
+    /// @dev Adding another URI would exceed the limit for this token
+    error MaxAdditionalUrisReached(uint256 tokenId);
 
     /// @dev Not owner, admin, or mint contract
     error NotOwnerAdminOrMintContract();
@@ -373,26 +358,15 @@ contract ERC7160TL is
         _checkMetadataAdder();
         if (bytes(baseUri).length == 0) revert EmptyTokenURI();
         if (tokenIds.length == 0) revert NoTokensSpecified();
-        uint64 baseUriIndex = uint64(_baseUris.length);
-        uint64 rangeCount = uint64(_uriRanges.length);
-        _baseUris.push(baseUri);
+        uint128 storedUriIndex = _storeUri(baseUri);
         for (uint256 i = 0; i < tokenIds.length; ++i) {
-            _requireExists(tokenIds[i]);
-            TokenUriRef[] storage refs = _multiMetadatas[tokenIds[i]].refs;
-            if (refs.length >= MAX_TOKEN_URIS) revert TooManyTokenURIs();
-            refs.push(TokenUriRef(baseUriIndex, uint64(i), rangeCount));
-            emit MetadataUpdate(tokenIds[i]);
+            uint256 tokenId = tokenIds[i];
+            _requireExists(tokenId);
+            AddedUri[] storage addedUris = _multiMetadatas[tokenId].addedUris;
+            if (addedUris.length >= MAX_ADDITIONAL_URIS) revert MaxAdditionalUrisReached(tokenId);
+            addedUris.push(AddedUri(storedUriIndex, uint128(i)));
+            emit MetadataUpdate(tokenId);
         }
-    }
-
-    /// @inheritdoc IERC7160TL
-    function addTokenUrisToRange(uint256 fromTokenId, uint256 toTokenId, string calldata baseUri) external {
-        _addRange(fromTokenId, toTokenId, baseUri, true);
-    }
-
-    /// @inheritdoc IERC7160TL
-    function addUriToRange(uint256 fromTokenId, uint256 toTokenId, string calldata uri) external {
-        _addRange(fromTokenId, toTokenId, uri, false);
     }
 
     /// @inheritdoc IERC7160TL
@@ -400,114 +374,44 @@ contract ERC7160TL is
         external
         onlyRoleOrOwner(ADMIN_ROLE)
     {
-        if (bytes(newUri).length == 0) revert EmptyTokenURI();
         _requireExists(tokenId);
-        (bool isRange, uint256 ref) = _resolveIndex(tokenId, index);
-
-        // index 0: the token's mint uri, for this token only
-        if (!isRange && ref == 0) {
+        _requireValidIndex(tokenId, index);
+        if (bytes(newUri).length == 0) revert EmptyTokenURI();
+        if (index == 0) {
             _tokenUris[tokenId] = newUri;
-            emit MetadataUpdate(tokenId);
-            return;
+        } else {
+            AddedUri storage entry = _multiMetadatas[tokenId].addedUris[index - 1];
+            if (entry.file == NO_FILE) {
+                // Only a previous correction can create a private URI.
+                _storedUris[entry.storedUriIndex] = newUri;
+            } else {
+                entry.storedUriIndex = _storeUri(newUri);
+                entry.file = NO_FILE;
+            }
         }
-
-        // added uri: this token's own version, on top of the stored uri
-        _multiMetadatas[tokenId].updatedUris[_entryKey(isRange, ref)] = newUri;
         emit MetadataUpdate(tokenId);
-    }
-
-    /// @inheritdoc IERC7160TL
-    function updateSharedUri(uint256 tokenId, uint256 index, string calldata newUri)
-        external
-        onlyRoleOrOwner(ADMIN_ROLE)
-    {
-        if (bytes(newUri).length == 0) revert EmptyTokenURI();
-        _requireExists(tokenId);
-        if (index == 0) revert InvalidTokenURIIndex(); // mint uris aren't shared
-        (bool isRange, uint256 ref) = _resolveIndex(tokenId, index);
-
-        if (isRange) {
-            UriRange storage range = _uriRanges[ref];
-            range.uri = newUri;
-            emit BatchMetadataUpdate(range.fromTokenId, range.toTokenId);
-        } else {
-            _baseUris[_multiMetadatas[tokenId].refs[ref - 1].baseUriIndex] = newUri;
-            emit BatchMetadataUpdate(1, _counter); // the ids can be anywhere in the collection
-        }
-    }
-
-    /// @inheritdoc IERC7160TL
-    function getTokenUriInfo(uint256 tokenId, uint256 index) external view returns (TokenUriInfo memory info) {
-        _requireExists(tokenId);
-        if (index == 0) return info; // UriSource.Mint
-        (bool isRange, uint256 ref) = _resolveIndex(tokenId, index);
-        MultiMetadata storage m = _multiMetadatas[tokenId];
-
-        info.isUpdated = bytes(m.updatedUris[_entryKey(isRange, ref)]).length != 0;
-        if (isRange) {
-            UriRange storage range = _uriRanges[ref];
-            info.source = range.isFolder ? UriSource.FolderRange : UriSource.SharedRange;
-            info.sourceId = ref;
-            info.fromTokenId = range.fromTokenId;
-            info.toTokenId = range.toTokenId;
-        } else {
-            info.source = UriSource.TokenIds;
-            info.sourceId = m.refs[ref - 1].baseUriIndex;
-        }
-    }
-
-    /// @inheritdoc IERC7160TL
-    function getUriRanges() external view returns (UriRange[] memory) {
-        return _uriRanges;
     }
 
     /// @inheritdoc IERC7160
     function tokenURIs(uint256 tokenId) external view returns (uint256 index, string[] memory uris, bool pinned) {
         _requireExists(tokenId);
-        MultiMetadata storage m = _multiMetadatas[tokenId];
-
-        // ranges covering this token, in the order they were added
-        uint256[] memory covering = new uint256[](_uriRanges.length);
-        uint256 numCovering = 0;
-        for (uint256 j = 0; j < covering.length; ++j) {
-            if (_inRange(j, tokenId)) covering[numCovering++] = j;
+        uris = new string[](_multiMetadatas[tokenId].addedUris.length + 1);
+        for (uint256 i = 0; i < uris.length; ++i) {
+            uris[i] = _getUri(tokenId, i);
         }
-
-        uint256 numRefs = m.refs.length;
-        uris = new string[](1 + numRefs + numCovering);
-        uris[0] = _getMintedMetadataUri(tokenId);
-        pinned = m.pinned;
-        uint256 pinKey = _entryKey(m.pinnedRange, m.pinRef);
-
-        // merge refs and covering ranges in the order they were added
-        uint256 i = 0;
-        uint256 k = 0;
-        for (uint256 pos = 1; pos < uris.length; ++pos) {
-            uint256 key;
-            if (k == numCovering || (i < numRefs && m.refs[i].rangeCount <= covering[k])) {
-                uris[pos] = _getOwnUri(tokenId, ++i);
-                key = _entryKey(false, i);
-            } else {
-                uris[pos] = _getRangeUri(covering[k], tokenId);
-                key = _entryKey(true, covering[k++]);
-            }
-            if (pinned && key == pinKey) index = pos;
-        }
-
-        if (!pinned && floatWhenUnpinned) index = uris.length - 1;
+        index = _getDisplayedIndex(tokenId);
+        pinned = _multiMetadatas[tokenId].pinned;
     }
 
     /// @inheritdoc IERC7160
-    /// @dev The index is the merged index from tokenURIs; a stable reference to the entry is stored
     function pinTokenURI(uint256 tokenId, uint256 index) external {
         _requireExists(tokenId);
         if (!_isTokenOwnerOrDelegate(tokenId)) revert CallerNotTokenOwnerOrDelegate();
-        (bool isRange, uint256 ref) = _resolveIndex(tokenId, index);
+        _requireValidIndex(tokenId, index);
 
         MultiMetadata storage m = _multiMetadatas[tokenId];
         m.pinned = true;
-        m.pinnedRange = isRange;
-        m.pinRef = uint32(ref);
+        m.pinnedIndex = uint248(index);
 
         emit TokenUriPinned(tokenId, index);
         emit MetadataUpdate(tokenId);
@@ -533,23 +437,7 @@ contract ERC7160TL is
     /// @inheritdoc ERC721Upgradeable
     function tokenURI(uint256 tokenId) public view override(ERC721Upgradeable) returns (string memory) {
         _requireExists(tokenId);
-        MultiMetadata storage m = _multiMetadatas[tokenId];
-
-        // pinned -> direct lookup
-        if (m.pinned) {
-            return m.pinnedRange ? _getRangeUri(m.pinRef, tokenId) : _getOwnUri(tokenId, m.pinRef);
-        }
-
-        // not floating -> mint uri
-        if (!floatWhenUnpinned) return _getMintedMetadataUri(tokenId);
-
-        // floating -> latest of (last ref, last covering range added after it)
-        uint256 numRefs = m.refs.length;
-        uint256 lastRefRangeCount = numRefs == 0 ? 0 : m.refs[numRefs - 1].rangeCount;
-        for (uint256 j = _uriRanges.length; j > lastRefRangeCount; --j) {
-            if (_inRange(j - 1, tokenId)) return _getRangeUri(j - 1, tokenId);
-        }
-        return _getOwnUri(tokenId, numRefs);
+        return _getUri(tokenId, _getDisplayedIndex(tokenId));
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -782,75 +670,36 @@ contract ERC7160TL is
         if (!_exists(tokenId)) revert TokenDoesntExist();
     }
 
-    /// @notice internal function to add a uri to a range of token ids
-    /// @dev Ids only have to have been minted, so a burned token doesn't split a range
-    function _addRange(uint256 fromTokenId, uint256 toTokenId, string calldata uri, bool isFolder) internal {
-        _checkMetadataAdder();
-        if (bytes(uri).length == 0) revert EmptyTokenURI();
-        if (fromTokenId > toTokenId) revert NoTokensSpecified();
-        if (fromTokenId == 0 || toTokenId > _counter) revert TokenDoesntExist();
-        if (_uriRanges.length >= MAX_URI_RANGES) revert TooManyURIRanges();
-        _uriRanges.push(UriRange(uint120(fromTokenId), uint120(toTokenId), isFolder, uri));
-        emit BatchMetadataUpdate(fromTokenId, toTokenId);
+    /// @notice internal function to revert if a token doesn't have a uri at an index of tokenURIs
+    function _requireValidIndex(uint256 tokenId, uint256 index) internal view {
+        if (index > _multiMetadatas[tokenId].addedUris.length) revert InvalidTokenURIIndex();
     }
 
-    /// @notice internal function to check if a range entry covers a token
-    function _inRange(uint256 rangeId, uint256 tokenId) internal view returns (bool) {
-        UriRange storage range = _uriRanges[rangeId];
-        return tokenId >= range.fromTokenId && tokenId <= range.toTokenId;
+    /// @notice internal function to store a uri that tokens can point to
+    /// @return The index of the uri in _storedUris
+    function _storeUri(string calldata uri) internal returns (uint128) {
+        _storedUris.push(uri);
+        return uint128(_storedUris.length - 1);
     }
 
-    /// @notice internal function to get a range entry's uri for a token
-    function _getRangeUri(uint256 rangeId, uint256 tokenId) internal view returns (string memory uri) {
-        uri = _multiMetadatas[tokenId].updatedUris[_entryKey(true, rangeId)];
-        if (bytes(uri).length != 0) return uri;
-        UriRange storage range = _uriRanges[rangeId];
-        uri = range.uri;
-        if (range.isFolder) uri = _folderUri(uri, tokenId - range.fromTokenId);
+    /// @notice internal function to get the index of the uri that `tokenURI` returns
+    function _getDisplayedIndex(uint256 tokenId) internal view returns (uint256) {
+        MultiMetadata storage m = _multiMetadatas[tokenId];
+        if (m.pinned) return m.pinnedIndex;
+        return floatWhenUnpinned ? m.addedUris.length : 0;
     }
 
-    /// @notice internal function to get a token's own uri by reference (0 = mint uri, i = refs[i - 1])
-    function _getOwnUri(uint256 tokenId, uint256 ref) internal view returns (string memory uri) {
-        if (ref == 0) return _getMintedMetadataUri(tokenId);
-        uri = _multiMetadatas[tokenId].updatedUris[_entryKey(false, ref)];
-        if (bytes(uri).length != 0) return uri;
-        TokenUriRef storage tokenRef = _multiMetadatas[tokenId].refs[ref - 1];
-        return _folderUri(_baseUris[tokenRef.baseUriIndex], tokenRef.folderIndex);
+    /// @notice internal function to get a token's uri at an index of tokenURIs
+    function _getUri(uint256 tokenId, uint256 index) internal view returns (string memory) {
+        if (index == 0) return _getMintedMetadataUri(tokenId);
+        AddedUri memory addedUri = _multiMetadatas[tokenId].addedUris[index - 1];
+        string memory uri = _storedUris[addedUri.storedUriIndex];
+        return addedUri.file == NO_FILE ? uri : _folderUri(uri, addedUri.file);
     }
 
     /// @notice internal function to build baseUri/index
     function _folderUri(string memory baseUri, uint256 index) internal pure returns (string memory) {
         return string(abi.encodePacked(baseUri, "/", index.toString()));
-    }
-
-    /// @notice internal function to build a unique key for one of a token's entries, from its stable reference
-    function _entryKey(bool isRange, uint256 ref) internal pure returns (uint256) {
-        return isRange ? ref | (1 << 255) : ref;
-    }
-
-    /// @notice internal function to resolve a merged index (as returned by tokenURIs) to a stable reference
-    /// @dev Reverts with InvalidTokenURIIndex if the index is out of range
-    /// @return isRange Whether the index points to a range entry
-    /// @return ref Range id if isRange, otherwise ref index (0 = mint uri, i = refs[i - 1])
-    function _resolveIndex(uint256 tokenId, uint256 index) internal view returns (bool isRange, uint256 ref) {
-        if (index == 0) return (false, 0);
-        TokenUriRef[] storage refs = _multiMetadatas[tokenId].refs;
-        uint256 numRefs = refs.length;
-        uint256 numRanges = _uriRanges.length;
-
-        // start from the ref that would be at `index` with no ranges, and step back one for each covering range that
-        // comes before it. Ranges added after that ref can't come before it, so they aren't checked
-        ref = index;
-        uint256 stop = ref <= numRefs ? refs[ref - 1].rangeCount : numRanges;
-        for (uint256 j = 0; j < stop; ++j) {
-            if (!_inRange(j, tokenId)) continue;
-            // range j is at `index` if every ref before the candidate was added before it
-            if (ref == 1 || (ref - 1 <= numRefs && refs[ref - 2].rangeCount <= j)) return (true, j);
-            --ref;
-            stop = ref <= numRefs ? refs[ref - 1].rangeCount : numRanges;
-        }
-        if (ref > numRefs) revert InvalidTokenURIIndex();
-        return (false, ref);
     }
 
     /// @notice internal function to check that msg.sender can add metadata

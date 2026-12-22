@@ -5,10 +5,7 @@ out = 'out'
 libs = ["dependencies"]
 auto_detect_solc = true
 optimizer = true
-optimizer_runs = 2000
-# ERC7160TL is compiled at 800 runs so it fits under EIP-170; everything else uses 2000
-additional_compiler_profiles = [{ name = "erc7160", optimizer_runs = 800 }]
-compilation_restrictions = [{ paths = "src/erc-721/multi-metadata/ERC7160TL.sol", optimizer_runs = 800 }]
+optimizer_runs = 6900
 bytecode_hash = "none"
 cbor_metadata = false
 verbosity = 3

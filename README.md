@@ -36,17 +36,15 @@ Our core ERC-721 creator contract.
 Our core ERC-1155 creator contract.
 
 ### ERC7160TL
-Our implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160). This brings multiple pieces of metadata to NFTs and allows token holders to pin or unpin metadata as they please. Only the contract owner/admin (or approved mint contracts) can add metadata.
+Our [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160) contract lets collectors pin an entry in a token's metadata list. Unpinned tokens display the mint URI by default or the latest entry when floating is enabled. As of 4.2.0, ERC7160TL is the only multi-metadata contract for new deployments. ERC7160TLEditions is deprecated.
 
-As of 4.2.0 there is a single ERC-7160 contract (ERC7160TLEditions was removed). A token's uri list is its mint uri (index 0), followed by every uri added for it, in the order they were added:
-- `addTokenUris(uint256[] tokenIds, string baseUri)` is the 4.1.2 function and naming: the token at position i in `tokenIds` gets baseUri/i.
-- `addTokenUrisToRange(fromTokenId, toTokenId, baseUri)` does the same for a range of token ids: `fromTokenId` gets baseUri/0, the next token baseUri/1, and so on.
-- `addUriToRange(fromTokenId, toTokenId, uri)` gives every token in the range the same uri. Tokens minted later don't get it.
-- `addTokenUris` stores one slot per token. The range functions store one entry for the whole range, so their cost does not grow with the number of tokens. A contract can have at most 365 ranges, since holders pay to scan them when pinning; past that the range functions revert and `addTokenUris` still works.
-- `updateTokenUri(tokenId, index, newUri)` updates any uri, including the mint uri (index 0), for that token only. `newUri` is used as-is.
-- `updateSharedUri(tokenId, index, newUri)` updates an added uri for every token the same add call covered. For the two folder functions, `newUri` is the new base uri and tokens keep their folder index. Tokens already changed with `updateTokenUri` keep their own version.
-- `getTokenUriInfo(tokenId, index)` returns how a uri was added, the range of tokens that share it, and whether the token has its own version. A uri is shared when its source is `SharedRange` and `isUpdated` is false. `getUriRanges()` returns every range.
-- Everything is append-only, so indices never shift and pins always point at the same entry. A token can have at most 1000 uris from `addTokenUris`.
+The contract owner, admins and approved mint contracts can call `addTokenUris(tokenIds, baseUri)`. As in 4.1.2, the token at position `i` gets `baseUri/i`. Use a folder URI without a trailing slash. Token IDs can repeat and appear in any order.
+
+For example, `addTokenUris([7, 3, 7], "ar://folder")` adds `ar://folder/0` and `ar://folder/2` to token 7 and `ar://folder/1` to token 3. To give several tokens the same metadata, have their numbered paths resolve to the same JSON.
+
+Each token has a mint URI at index 0 and up to 512 additional URIs in insertion order. Every occurrence of a token ID counts toward its limit. If any token exceeds the limit, the entire call reverts.
+
+Only the contract owner or an admin can call `updateTokenUri(tokenId, index, newUri)`. This replaces one entry with the exact URI supplied, including at index 0. Other entries stay unchanged, even when they came from the same folder. Updates remain available at the limit. A pin stays at its index and displays the corrected URI.
 
 ## Rendering Contracts
 Rendering contracts (`src/rendering-contracts/`) externalize `tokenURI` logic. When a creator contract has a rendering contract set, its `tokenURI(tokenId)` delegates to the renderer's `tokenURI(tokenId)`. All renderers implement `IRenderingContract` and advertise it via ERC-165, so backends/indexers can detect them by reading `renderingContract()` on the NFT. Like the creator contracts, they are deployable directly or as immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) clones — call `initialize(...)` after cloning.
@@ -68,7 +66,7 @@ As of 4.2.0, new capabilities get their own small ERC-165 interfaces instead of 
 - `IERC721TL` (`src/erc-721/IERC721TL.sol`, `0xd294c531`) is frozen and must not change. ERC721TL and ERC7160TL keep reporting it.
 - `IERC721TLSupply` (`src/erc-721/IERC721TLSupply.sol`, `0x62b7a7e8`): `totalSupply`, `totalMinted`, `totalBurned`. Reported by ERC721TL, ERC7160TL and TRACE.
 - `IMutableMetadata` (`src/interfaces/IMutableMetadata.sol`, `0x34081aa0`) gains `lockRenderingContract`, `renderingContractLocked`, the `RenderingContractLocked` event and the `RenderingContractIsLocked` error. ERC721TL reports the new id and the previous id `0xa5edeaad`, since it still implements everything in the previous version. Locking only freezes which rendering contract is used, not the renderer's own settings or `updateTokenUri`.
-- `IERC7160TL` (`src/erc-721/multi-metadata/IERC7160TL.sol`, `0x87417a63`): the TL-specific ERC-7160 functions (`addTokenUris`, `addTokenUrisToRange`, `addUriToRange`, `updateTokenUri`, `updateSharedUri`, `setUnpinnedFloatState`), the `getTokenUriInfo` / `getUriRanges` lookups, and the `MAX_TOKEN_URIS` / `MAX_URI_RANGES` getters. Reported by ERC7160TL only. The standard `IERC7160` (`0x06e1bc5b`) is unchanged.
+- `IERC7160TL` (`src/erc-721/multi-metadata/IERC7160TL.sol`, `0x137a96a1`): the TL-specific ERC-7160 functions (`addTokenUris`, `updateTokenUri`, `setUnpinnedFloatState`). Reported by ERC7160TL only. The standard `IERC7160` (`0x06e1bc5b`) is unchanged.
 
 ## Proxy Deployments
 We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for creators to deploy contracts in a cheap and immutable way. Non-upgradeable [ERC-1967](https://eips.ethereum.org/EIPS/eip-1967) proxies can also be used. These contracts are not meant to be upgraded as changes may not be upgrade friendly (i.e. storage layout may break between versions).
@@ -78,7 +76,7 @@ We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for
 2. Run `make install` or `make update`
 3. Run `make test-*`
 
-Compiler settings are in `foundry.toml`: solc 0.8.30 with the optimizer on and `optimizer_runs = 2000` for every contract except ERC7160TL, which is compiled at 800 runs (via `compilation_restrictions`) to stay under the 24,576-byte EIP-170 limit. Verify ERC7160TL deployments with 800 runs and everything else with 2000.
+Build and verify all contracts with solc 0.8.30 and the optimizer enabled at 6,900 runs, as configured in `foundry.toml`.
 
 ## Building InitCode for the TL Universal Deployer
 1. Navigate the the contract type you want to deploy
