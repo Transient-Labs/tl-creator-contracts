@@ -36,10 +36,15 @@ Our core ERC-721 creator contract.
 Our core ERC-1155 creator contract.
 
 ### ERC7160TL
-Our implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160). This brings multiple pieces of metadata to NFTs and allows token holders to pin or unpin metadata as they please. Only the contract owner/admin have the ability to add metadata for a token.
+Our [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160) contract lets collectors pin an entry in a token's metadata list. Unpinned tokens display the mint URI by default or the latest entry when floating is enabled. As of 4.2.0, ERC7160TL is the only multi-metadata contract for new deployments. ERC7160TLEditions is deprecated.
 
-### ERC7160TLEditions
-An implementation of [ERC-7160](https://eips.ethereum.org/EIPS/eip-7160) but with a focus on editions. Rather than have multiple pieces of metadata per token, like in ERC7160TL, there is a contract-wide metadata array from which token holders can choose to pin. This allows for immense flexibility and gas efficiency for ERC-721 editions.
+The contract owner, admins and approved mint contracts can call `addTokenUris(tokenIds, baseUri)`. As in 4.1.2, the token at position `i` gets `baseUri/i`. Use a folder URI without a trailing slash. Token IDs can repeat and appear in any order.
+
+For example, `addTokenUris([7, 3, 7], "ar://folder")` adds `ar://folder/0` and `ar://folder/2` to token 7 and `ar://folder/1` to token 3. To give several tokens the same metadata, have their numbered paths resolve to the same JSON.
+
+Each token has a mint URI at index 0 and up to 512 additional URIs in insertion order. Every occurrence of a token ID counts toward its limit. If any token exceeds the limit, the entire call reverts.
+
+Only the contract owner or an admin can call `updateTokenUri(tokenId, index, newUri)`. This replaces one entry with the exact URI supplied, including at index 0. Other entries stay unchanged, even when they came from the same folder. Updates remain available at the limit. A pin stays at its index and displays the corrected URI.
 
 ## Rendering Contracts
 Rendering contracts (`src/rendering-contracts/`) externalize `tokenURI` logic. When a creator contract has a rendering contract set, its `tokenURI(tokenId)` delegates to the renderer's `tokenURI(tokenId)`. All renderers implement `IRenderingContract` and advertise it via ERC-165, so backends/indexers can detect them by reading `renderingContract()` on the NFT. Like the creator contracts, they are deployable directly or as immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) clones — call `initialize(...)` after cloning.
@@ -56,6 +61,13 @@ A renderer for generative art (ERC721TL only). `tokenURI` returns a stable `<bas
 ### Access & composability
 Renderer state changes are gated by deferring to the served NFT: the caller must be the NFT's `owner()` or hold `ADMIN_ROLE` on it. The renderers keep no access list of their own, so additional systems compose by being granted `ADMIN_ROLE` on the NFT — for example an admin param-helper, or a collector-seed forwarder that verifies `ownerOf(tokenId)` before calling `setSeed`. Because `ADMIN_ROLE` is NFT-wide (full creator-admin power, not a rendering-scoped subset), only grant it to trusted contracts.
 
+## Interfaces (ERC-165)
+As of 4.2.0, new capabilities get their own small ERC-165 interfaces instead of extending `IERC721TL`:
+- `IERC721TL` (`src/erc-721/IERC721TL.sol`, `0xd294c531`) is frozen and must not change. ERC721TL and ERC7160TL keep reporting it.
+- `IERC721TLSupply` (`src/erc-721/IERC721TLSupply.sol`, `0x62b7a7e8`): `totalSupply`, `totalMinted`, `totalBurned`. Reported by ERC721TL, ERC7160TL and TRACE.
+- `IMutableMetadata` (`src/interfaces/IMutableMetadata.sol`, `0x34081aa0`) gains `lockRenderingContract`, `renderingContractLocked`, the `RenderingContractLocked` event and the `RenderingContractIsLocked` error. ERC721TL reports the new id and the previous id `0xa5edeaad`, since it still implements everything in the previous version. Locking only freezes which rendering contract is used, not the renderer's own settings or `updateTokenUri`.
+- `IERC7160TL` (`src/erc-721/multi-metadata/IERC7160TL.sol`, `0x137a96a1`): the TL-specific ERC-7160 functions (`addTokenUris`, `updateTokenUri`, `setUnpinnedFloatState`). Reported by ERC7160TL only. The standard `IERC7160` (`0x06e1bc5b`) is unchanged.
+
 ## Proxy Deployments
 We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for creators to deploy contracts in a cheap and immutable way. Non-upgradeable [ERC-1967](https://eips.ethereum.org/EIPS/eip-1967) proxies can also be used. These contracts are not meant to be upgraded as changes may not be upgrade friendly (i.e. storage layout may break between versions).
 
@@ -63,6 +75,8 @@ We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for
 1. Install [foundry](getfoundry.sh)
 2. Run `make install` or `make update`
 3. Run `make test-*`
+
+Build and verify all contracts with solc 0.8.30 and the optimizer enabled at 6,900 runs, as configured in `foundry.toml`.
 
 ## Building InitCode for the TL Universal Deployer
 1. Navigate the the contract type you want to deploy

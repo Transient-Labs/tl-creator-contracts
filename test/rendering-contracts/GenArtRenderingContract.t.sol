@@ -496,4 +496,65 @@ contract GenArtRenderingContractTest is Test {
         assertFalse(renderingContract.supportsInterface(0xffffffff));
         assertFalse(renderingContract.supportsInterface(0xdeadbeef));
     }
+
+    /// @notice #69 - refresh range uses totalMinted so burned tokens don't truncate it
+    function test_setBaseUri_afterBurn_refreshesAllMintedTokens() public {
+        GenArtRenderingContract renderingContract = _deployActive();
+        nft.burn(1);
+        assertEq(nft.totalSupply(), 2);
+
+        vm.expectEmit(true, true, true, true);
+        emit BatchMetadataUpdate(1, 3);
+        renderingContract.setBaseUri("ipfs://new-cid");
+    }
+
+    /// @notice Refreshing before any token is minted emits no inverted BatchMetadataUpdate(1, 0)
+    function test_setBaseUri_beforeAnyMint_emitsNoBatchUpdate() public {
+        address[] memory admins = new address[](0);
+        ERC721TL emptyNft = new ERC721TL(false);
+        emptyNft.initialize("E", "E", address(this), 1000, address(this), admins, true, address(0), 0, address(0));
+        GenArtRenderingContract renderingContract = _deploy(address(emptyNft), BASE_URI);
+        emptyNft.setRenderingContract(address(renderingContract));
+
+        vm.recordLogs();
+        renderingContract.setBaseUri("ipfs://new-cid");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; i++) {
+            assertTrue(logs[i].topics[0] != BatchMetadataUpdate.selector);
+        }
+        assertEq(renderingContract.getBaseUri(), "ipfs://new-cid");
+
+        // once tokens exist, the refresh is emitted again
+        emptyNft.batchMint(address(this), 2, "b");
+        vm.expectEmit(true, true, true, true);
+        emit BatchMetadataUpdate(1, 2);
+        renderingContract.setBaseUri("ipfs://newer-cid");
+    }
+
+    /// @notice #69 - renderer still works with pre-4.2 nft contracts that lack totalMinted
+    function test_setBaseUri_legacyNft_fallsBackToTotalSupply() public {
+        LegacyNft legacy = new LegacyNft();
+        GenArtRenderingContract renderingContract = _deploy(address(legacy), BASE_URI);
+        renderingContract.setBaseUri("ipfs://new-cid");
+        assertEq(legacy.lastEnd(), 7);
+    }
+}
+
+/// @dev Minimal stand-in for a pre-4.2 ERC721TL (no totalMinted)
+contract LegacyNft {
+    uint256 public lastEnd;
+
+    address public owner = msg.sender;
+
+    function hasRole(bytes32, address) external pure returns (bool) {
+        return false;
+    }
+
+    function totalSupply() external pure returns (uint256) {
+        return 7;
+    }
+
+    function emitMetadataUpdateEventBatchToken(uint256, uint256 endTokenId) external {
+        lastEnd = endTokenId;
+    }
 }

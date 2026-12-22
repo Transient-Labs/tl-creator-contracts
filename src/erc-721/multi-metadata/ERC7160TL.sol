@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {IERC4906} from "@openzeppelin-contracts-5.6.1/interfaces/IERC4906.sol";
 import {Strings} from "@openzeppelin-contracts-5.6.1/utils/Strings.sol";
 import {IERC20} from "@openzeppelin-contracts-5.6.1/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin-contracts-5.6.1/token/ERC20/utils/SafeERC20.sol";
 import {
     ERC721Upgradeable,
     IERC165,
@@ -18,11 +19,18 @@ import {IStory} from "../../interfaces/IStory.sol";
 import {ITLNftDelegationRegistry} from "../../interfaces/ITLNftDelegationRegistry.sol";
 import {ITransferValidator} from "../../interfaces/ITransferValidator.sol";
 import {IERC721TL} from "../IERC721TL.sol";
+import {IERC721TLSupply} from "../IERC721TLSupply.sol";
+import {IERC7160TL} from "./IERC7160TL.sol";
 
 /// @title ERC7160TL.sol
 /// @notice Sovereign ERC-7160 Creator Contract with Story Inscriptions
+/// @dev A token's uri list (as returned by tokenURIs) is its mint uri at index 0, then every uri added to the token, in
+///      the order they were added. Uris can be updated but never removed or reordered, so an index always points to the
+///      same entry, and a pin is just an index.
+/// @dev Each add call stores one folder URI. Entries reference that folder and their file number.
+///      A correction gives just that entry its own URI. Later corrections reuse the same storage.
 /// @author mpeyfuss
-/// @custom:version 4.1.2
+/// @custom:version 4.2.0
 contract ERC7160TL is
     ERC721Upgradeable,
     ERC2981TLUpgradeable,
@@ -30,6 +38,8 @@ contract ERC7160TL is
     ICreatorBase,
     ICreatorToken,
     IERC721TL,
+    IERC721TLSupply,
+    IERC7160TL,
     IStory,
     IERC4906,
     IERC7160
@@ -46,17 +56,19 @@ contract ERC7160TL is
         string baseUri;
     }
 
-    /// @dev Struct for specifying base uri index and folder index
-    struct MetadataLoc {
-        uint128 baseUriIndex;
-        uint128 folderIndex;
+    /// @dev Struct for a uri that was added to a token
+    /// @dev Packs into a single slot
+    struct AddedUri {
+        uint128 storedUriIndex; // index into _storedUris
+        uint128 file; // file name in the stored folder uri, or NO_FILE if the stored uri is used as-is
     }
 
-    /// @dev Struct for holding additional metadata used in ERC-7160
+    /// @dev Struct for holding per-token ERC-7160 data
+    /// @dev pinned and pinnedIndex pack into a single slot
     struct MultiMetadata {
         bool pinned;
-        uint256 index;
-        MetadataLoc[] metadataLocs;
+        uint248 pinnedIndex; // index in tokenURIs
+        AddedUri[] addedUris; // index i in tokenURIs is addedUris[i - 1], since index 0 is the mint uri
     }
 
     /// @dev String representation of uint256
@@ -69,9 +81,12 @@ contract ERC7160TL is
     // State Variables
     /////////////////////////////////////////////////////////////////////
 
-    string public constant VERSION = "4.1.2";
+    string public constant VERSION = "4.2.0";
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
     bytes32 public constant APPROVED_MINT_CONTRACT = keccak256("APPROVED_MINT_CONTRACT");
+    /// @notice Maximum number of URIs per token in addition to its mint URI.
+    uint256 public constant MAX_ADDITIONAL_URIS = 512;
+    uint128 private constant NO_FILE = type(uint128).max;
     uint256 private _counter; // token ids
     uint256 private _burnCounter; // total burned token count
     bool public storyEnabled;
@@ -82,8 +97,8 @@ contract ERC7160TL is
     mapping(uint256 => bool) private _burned; // flag to see if a token is burned or not -- needed for burning batch mints
     mapping(uint256 => string) private _tokenUris;
     mapping(uint256 => MultiMetadata) private _multiMetadatas;
-    string[] private _multiMetadataBaseUris;
     BatchMint[] private _batchMints; // dynamic array for batch mints
+    string[] private _storedUris; // one per folder, plus one per individually corrected added entry
 
     /////////////////////////////////////////////////////////////////////
     // Custom Errors
@@ -112,6 +127,9 @@ contract ERC7160TL is
 
     /// @dev No tokens in tokenIds array
     error NoTokensSpecified();
+
+    /// @dev Adding another URI would exceed the limit for this token
+    error MaxAdditionalUrisReached(uint256 tokenId);
 
     /// @dev Not owner, admin, or mint contract
     error NotOwnerAdminOrMintContract();
@@ -190,8 +208,19 @@ contract ERC7160TL is
     /////////////////////////////////////////////////////////////////////
 
     /// @inheritdoc ICreatorBase
-    function totalSupply() external view returns (uint256) {
+    function totalSupply() external view override(ICreatorBase, IERC721TLSupply) returns (uint256) {
         return _counter - _burnCounter;
+    }
+
+    /// @notice Function to get the total number of tokens ever minted (including burned tokens)
+    /// @dev Token ids are sequential, so this is also the highest token id minted
+    function totalMinted() external view returns (uint256) {
+        return _counter;
+    }
+
+    /// @notice Function to get the total number of tokens burned
+    function totalBurned() external view returns (uint256) {
+        return _burnCounter;
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -209,13 +238,7 @@ contract ERC7160TL is
 
     /// @inheritdoc IERC721TL
     function mint(address recipient, string calldata uri) external onlyRoleOrOwner(ADMIN_ROLE) {
-        if (supplyLocked) revert SupplyIsLocked();
-        if (bytes(uri).length == 0) revert EmptyTokenURI();
-        unchecked {
-            _counter++;
-        }
-        _tokenUris[_counter] = uri;
-        _mint(recipient, _counter);
+        _mintSingle(recipient, uri, false, address(0), 0);
     }
 
     /// @inheritdoc IERC721TL
@@ -223,14 +246,7 @@ contract ERC7160TL is
         external
         onlyRoleOrOwner(ADMIN_ROLE)
     {
-        if (supplyLocked) revert SupplyIsLocked();
-        if (bytes(uri).length == 0) revert EmptyTokenURI();
-        unchecked {
-            _counter++;
-        }
-        _tokenUris[_counter] = uri;
-        _overrideTokenRoyaltyInfo(_counter, royaltyAddress, royaltyPercent);
-        _mint(recipient, _counter);
+        _mintSingle(recipient, uri, true, royaltyAddress, royaltyPercent);
     }
 
     /// @inheritdoc IERC721TL
@@ -275,13 +291,7 @@ contract ERC7160TL is
 
     /// @inheritdoc IERC721TL
     function externalMint(address recipient, string calldata uri) external onlyRole(APPROVED_MINT_CONTRACT) {
-        if (supplyLocked) revert SupplyIsLocked();
-        if (bytes(uri).length == 0) revert EmptyTokenURI();
-        unchecked {
-            _counter++;
-        }
-        _tokenUris[_counter] = uri;
-        _mint(recipient, _counter);
+        _mintSingle(recipient, uri, false, address(0), 0);
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -337,68 +347,71 @@ contract ERC7160TL is
     // ERC-7160 Functions
     /////////////////////////////////////////////////////////////////////
 
-    /// @notice Function to change the unpinned display state
-    /// @dev floating means that the last item in the tokenUris array will be returned from `tokenUri`
-    /// @dev if not floating, the first item in the tokenUris array is returned
-    /// @param float Bool indicating whether to float or not
+    /// @inheritdoc IERC7160TL
     function setUnpinnedFloatState(bool float) external onlyRoleOrOwner(ADMIN_ROLE) {
         floatWhenUnpinned = float;
-        emit BatchMetadataUpdate(1, _counter);
+        if (_counter > 0) emit BatchMetadataUpdate(1, _counter);
     }
 
-    /// @notice Function to add token uris
-    /// @dev Written to take in many token ids and a base uri that contains metadata files with file names matching the index of each token id in the `tokenIds` array (aka folderIndex)
-    /// @dev No trailing slash on the base uri
-    /// @dev Must be called by contract owner, admin, or approved mint contract
-    /// @param tokenIds Array of token ids that get metadata added to them
-    /// @param baseUri The base uri of a folder containing metadata - file names start at 0 and increase monotonically
+    /// @inheritdoc IERC7160TL
     function addTokenUris(uint256[] calldata tokenIds, string calldata baseUri) external {
-        if (msg.sender != owner() && !hasRole(ADMIN_ROLE, msg.sender) && !hasRole(APPROVED_MINT_CONTRACT, msg.sender)) {
-            revert NotOwnerAdminOrMintContract();
-        }
+        _checkMetadataAdder();
         if (bytes(baseUri).length == 0) revert EmptyTokenURI();
         if (tokenIds.length == 0) revert NoTokensSpecified();
-        uint128 baseUriIndex = uint128(_multiMetadataBaseUris.length);
-        _multiMetadataBaseUris.push(baseUri);
-        for (uint256 i = 0; i < tokenIds.length; i++) {
-            if (!_exists(tokenIds[i])) revert TokenDoesntExist();
-            MetadataLoc memory m = MetadataLoc(baseUriIndex, uint128(i));
-            _multiMetadatas[tokenIds[i]].metadataLocs.push(m);
-            emit MetadataUpdate(tokenIds[i]);
+        uint128 storedUriIndex = _storeUri(baseUri);
+        for (uint256 i = 0; i < tokenIds.length; ++i) {
+            uint256 tokenId = tokenIds[i];
+            _requireExists(tokenId);
+            AddedUri[] storage addedUris = _multiMetadatas[tokenId].addedUris;
+            if (addedUris.length >= MAX_ADDITIONAL_URIS) revert MaxAdditionalUrisReached(tokenId);
+            addedUris.push(AddedUri(storedUriIndex, uint128(i)));
+            emit MetadataUpdate(tokenId);
         }
+    }
+
+    /// @inheritdoc IERC7160TL
+    function updateTokenUri(uint256 tokenId, uint256 index, string calldata newUri)
+        external
+        onlyRoleOrOwner(ADMIN_ROLE)
+    {
+        _requireExists(tokenId);
+        _requireValidIndex(tokenId, index);
+        if (bytes(newUri).length == 0) revert EmptyTokenURI();
+        if (index == 0) {
+            _tokenUris[tokenId] = newUri;
+        } else {
+            AddedUri storage entry = _multiMetadatas[tokenId].addedUris[index - 1];
+            if (entry.file == NO_FILE) {
+                // Only a previous correction can create a private URI.
+                _storedUris[entry.storedUriIndex] = newUri;
+            } else {
+                entry.storedUriIndex = _storeUri(newUri);
+                entry.file = NO_FILE;
+            }
+        }
+        emit MetadataUpdate(tokenId);
     }
 
     /// @inheritdoc IERC7160
     function tokenURIs(uint256 tokenId) external view returns (uint256 index, string[] memory uris, bool pinned) {
-        if (!_exists(tokenId)) revert TokenDoesntExist();
-        MultiMetadata memory multiMetadata = _multiMetadatas[tokenId];
-        // build uris
-        uris = new string[](multiMetadata.metadataLocs.length + 1);
-        uris[0] = _getMintedMetadataUri(tokenId);
-        for (uint256 i = 0; i < multiMetadata.metadataLocs.length; i++) {
-            uris[i + 1] = _getMultiMetadataUri(multiMetadata, i);
+        _requireExists(tokenId);
+        uris = new string[](_multiMetadatas[tokenId].addedUris.length + 1);
+        for (uint256 i = 0; i < uris.length; ++i) {
+            uris[i] = _getUri(tokenId, i);
         }
-        // get if pinned
-        pinned = multiMetadata.pinned;
-
-        // set index
-        if (pinned) {
-            index = multiMetadata.index;
-        } else {
-            index = floatWhenUnpinned ? uris.length - 1 : 0;
-        }
+        index = _getDisplayedIndex(tokenId);
+        pinned = _multiMetadatas[tokenId].pinned;
     }
 
     /// @inheritdoc IERC7160
     function pinTokenURI(uint256 tokenId, uint256 index) external {
-        if (!_exists(tokenId)) revert TokenDoesntExist();
+        _requireExists(tokenId);
         if (!_isTokenOwnerOrDelegate(tokenId)) revert CallerNotTokenOwnerOrDelegate();
-        if (index > _multiMetadatas[tokenId].metadataLocs.length) {
-            revert InvalidTokenURIIndex();
-        }
+        _requireValidIndex(tokenId, index);
 
-        _multiMetadatas[tokenId].index = index;
-        _multiMetadatas[tokenId].pinned = true;
+        MultiMetadata storage m = _multiMetadatas[tokenId];
+        m.pinned = true;
+        m.pinnedIndex = uint248(index);
 
         emit TokenUriPinned(tokenId, index);
         emit MetadataUpdate(tokenId);
@@ -406,7 +419,7 @@ contract ERC7160TL is
 
     /// @inheritdoc IERC7160
     function unpinTokenURI(uint256 tokenId) external {
-        if (!_exists(tokenId)) revert TokenDoesntExist();
+        _requireExists(tokenId);
         if (!_isTokenOwnerOrDelegate(tokenId)) revert CallerNotTokenOwnerOrDelegate();
 
         _multiMetadatas[tokenId].pinned = false;
@@ -417,27 +430,14 @@ contract ERC7160TL is
 
     /// @inheritdoc IERC7160
     function hasPinnedTokenURI(uint256 tokenId) external view returns (bool) {
-        if (!_exists(tokenId)) revert TokenDoesntExist();
+        _requireExists(tokenId);
         return _multiMetadatas[tokenId].pinned;
     }
 
     /// @inheritdoc ERC721Upgradeable
-    function tokenURI(uint256 tokenId) public view override(ERC721Upgradeable) returns (string memory uri) {
-        if (!_exists(tokenId)) revert TokenDoesntExist();
-        MultiMetadata memory multiMetadata = _multiMetadatas[tokenId];
-        if (multiMetadata.pinned) {
-            if (multiMetadata.index == 0) {
-                uri = _getMintedMetadataUri(tokenId);
-            } else {
-                uri = _getMultiMetadataUri(multiMetadata, multiMetadata.index - 1);
-            }
-        } else {
-            if (multiMetadata.metadataLocs.length == 0 || !floatWhenUnpinned) {
-                uri = _getMintedMetadataUri(tokenId);
-            } else {
-                uri = _getMultiMetadataUri(multiMetadata, multiMetadata.metadataLocs.length - 1);
-            }
-        }
+    function tokenURI(uint256 tokenId) public view override(ERC721Upgradeable) returns (string memory) {
+        _requireExists(tokenId);
+        return _getUri(tokenId, _getDisplayedIndex(tokenId));
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -466,7 +466,7 @@ contract ERC7160TL is
         external
         onlyRoleOrOwner(ADMIN_ROLE)
     {
-        if (!_exists(tokenId)) revert TokenDoesntExist();
+        _requireExists(tokenId);
         emit CreatorStory(tokenId, msg.sender, msg.sender.toHexString(), story);
     }
 
@@ -544,8 +544,7 @@ contract ERC7160TL is
 
     /// @inheritdoc ICreatorBase
     function withdrawERC20(address currency, uint256 amount, address recipient) external onlyRoleOrOwner(ADMIN_ROLE) {
-        // slither-disable-next-line unchecked-transfer
-        IERC20(currency).transfer(recipient, amount);
+        SafeERC20.safeTransfer(IERC20(currency), recipient, amount);
     }
 
     /// @inheritdoc ICreatorBase
@@ -569,30 +568,54 @@ contract ERC7160TL is
                 || interfaceId == type(IERC7160).interfaceId || interfaceId == type(ICreatorBase).interfaceId
                 || interfaceId == type(ICreatorToken).interfaceId || interfaceId == type(IStory).interfaceId
                 || interfaceId == 0x0d23ecb9 // previous story contract version that is still supported
-                || interfaceId == type(IERC721TL).interfaceId);
+                || interfaceId == type(IERC721TL).interfaceId || interfaceId == type(IERC721TLSupply).interfaceId
+                || interfaceId == type(IERC7160TL).interfaceId);
     }
 
     /////////////////////////////////////////////////////////////////////
     // Internal Functions
     /////////////////////////////////////////////////////////////////////
 
-    /// @notice Function to get batch mint info
-    /// @param tokenId Token id to look up for batch mint info
-    /// @return adress The token owner
-    /// @return string The uri for the tokenId
-    function _getBatchInfo(uint256 tokenId) internal view returns (address, string memory) {
-        uint256 i = 0;
-        for (i; i < _batchMints.length; i++) {
-            if (tokenId >= _batchMints[i].fromTokenId && tokenId <= _batchMints[i].toTokenId) {
-                break;
+    /// @notice Function to find the batch mint containing a token id (#70)
+    /// @dev Batch mints are pushed with increasing, non-overlapping token id ranges, so the array is sorted
+    ///      and can be binary searched. Uses a storage pointer so the base uri string is never loaded.
+    /// @param tokenId The token id to look up
+    /// @return found Whether the token id is in a batch mint
+    /// @return index The index of the batch mint in the batch mints array
+    function _findBatchMint(uint256 tokenId) internal view returns (bool found, uint256 index) {
+        uint256 low = 0;
+        uint256 high = _batchMints.length;
+        while (low < high) {
+            uint256 mid = (low + high) / 2;
+            BatchMint storage batch = _batchMints[mid];
+            if (tokenId < batch.fromTokenId) {
+                high = mid;
+            } else if (tokenId > batch.toTokenId) {
+                low = mid + 1;
+            } else {
+                return (true, mid);
             }
         }
-        if (i >= _batchMints.length) {
-            return (address(0), "");
+    }
+
+    /// @notice Function to get the uri for a token in a batch mint
+    /// @param tokenId The token id to look up
+    /// @return uri The uri, or an empty string if the token isn't in a batch mint
+    function _getBatchUri(uint256 tokenId) internal view returns (string memory uri) {
+        (bool found, uint256 i) = _findBatchMint(tokenId);
+        if (found) {
+            BatchMint storage batch = _batchMints[i];
+            uri = _folderUri(batch.baseUri, tokenId - batch.fromTokenId);
         }
-        string memory tokenUri =
-            string(abi.encodePacked(_batchMints[i].baseUri, "/", (tokenId - _batchMints[i].fromTokenId).toString()));
-        return (_batchMints[i].creator, tokenUri);
+    }
+
+    /// @notice Function to get the creator (initial owner) of a token in a batch mint
+    /// @dev Does not load the base uri string
+    /// @param tokenId The token id to look up
+    /// @return The batch mint creator, or the zero address if the token isn't in a batch mint
+    function _getBatchOwner(uint256 tokenId) internal view returns (address) {
+        (bool found, uint256 i) = _findBatchMint(tokenId);
+        return found ? _batchMints[i].creator : address(0);
     }
 
     /// @notice Function to override { ERC721Upgradeable._ownerOf } to allow for batch minting
@@ -605,7 +628,7 @@ contract ERC7160TL is
                 address owner = ERC721Upgradeable._ownerOf(tokenId);
                 if (owner == address(0)) {
                     // see if can find token in a batch mint
-                    (owner,) = _getBatchInfo(tokenId);
+                    owner = _getBatchOwner(tokenId);
                 }
                 return owner;
             } else {
@@ -618,25 +641,72 @@ contract ERC7160TL is
     function _getMintedMetadataUri(uint256 tokenId) internal view returns (string memory uri) {
         uri = _tokenUris[tokenId];
         if (bytes(uri).length == 0) {
-            (, uri) = _getBatchInfo(tokenId);
+            uri = _getBatchUri(tokenId);
         }
     }
 
-    /// @notice internal function to help get metadata from multi-metadata struct
-    /// @param multiMetadata The multimMtadata struct in memory
-    /// @param index The index of the multiMetadataLoc
-    function _getMultiMetadataUri(MultiMetadata memory multiMetadata, uint256 index)
-        internal
-        view
-        returns (string memory uri)
-    {
-        uri = string(
-            abi.encodePacked(
-                _multiMetadataBaseUris[multiMetadata.metadataLocs[index].baseUriIndex],
-                "/",
-                uint256(multiMetadata.metadataLocs[index].folderIndex).toString()
-            )
-        );
+    /// @notice internal function to mint a single token with its own uri
+    /// @dev The royalty override (if any) is stored before minting
+    function _mintSingle(
+        address recipient,
+        string calldata uri,
+        bool overrideRoyalty,
+        address royaltyAddress,
+        uint256 royaltyPercent
+    ) internal {
+        if (supplyLocked) revert SupplyIsLocked();
+        if (bytes(uri).length == 0) revert EmptyTokenURI();
+        uint256 tokenId;
+        unchecked {
+            tokenId = ++_counter;
+        }
+        _tokenUris[tokenId] = uri;
+        if (overrideRoyalty) _overrideTokenRoyaltyInfo(tokenId, royaltyAddress, royaltyPercent);
+        _mint(recipient, tokenId);
+    }
+
+    /// @notice internal function to revert if a token doesn't exist
+    function _requireExists(uint256 tokenId) internal view {
+        if (!_exists(tokenId)) revert TokenDoesntExist();
+    }
+
+    /// @notice internal function to revert if a token doesn't have a uri at an index of tokenURIs
+    function _requireValidIndex(uint256 tokenId, uint256 index) internal view {
+        if (index > _multiMetadatas[tokenId].addedUris.length) revert InvalidTokenURIIndex();
+    }
+
+    /// @notice internal function to store a uri that tokens can point to
+    /// @return The index of the uri in _storedUris
+    function _storeUri(string calldata uri) internal returns (uint128) {
+        _storedUris.push(uri);
+        return uint128(_storedUris.length - 1);
+    }
+
+    /// @notice internal function to get the index of the uri that `tokenURI` returns
+    function _getDisplayedIndex(uint256 tokenId) internal view returns (uint256) {
+        MultiMetadata storage m = _multiMetadatas[tokenId];
+        if (m.pinned) return m.pinnedIndex;
+        return floatWhenUnpinned ? m.addedUris.length : 0;
+    }
+
+    /// @notice internal function to get a token's uri at an index of tokenURIs
+    function _getUri(uint256 tokenId, uint256 index) internal view returns (string memory) {
+        if (index == 0) return _getMintedMetadataUri(tokenId);
+        AddedUri memory addedUri = _multiMetadatas[tokenId].addedUris[index - 1];
+        string memory uri = _storedUris[addedUri.storedUriIndex];
+        return addedUri.file == NO_FILE ? uri : _folderUri(uri, addedUri.file);
+    }
+
+    /// @notice internal function to build baseUri/index
+    function _folderUri(string memory baseUri, uint256 index) internal pure returns (string memory) {
+        return string(abi.encodePacked(baseUri, "/", index.toString()));
+    }
+
+    /// @notice internal function to check that msg.sender can add metadata
+    function _checkMetadataAdder() internal view {
+        if (msg.sender != owner() && !hasRole(ADMIN_ROLE, msg.sender) && !hasRole(APPROVED_MINT_CONTRACT, msg.sender)) {
+            revert NotOwnerAdminOrMintContract();
+        }
     }
 
     /// @notice Function to check if a token exists

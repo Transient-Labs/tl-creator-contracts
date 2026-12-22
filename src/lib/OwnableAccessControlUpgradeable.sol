@@ -10,7 +10,7 @@ import {EnumerableSet} from "@openzeppelin-contracts-5.6.1/utils/structs/Enumera
 /// @dev By default, only the owner can grant roles but by inheriting, but you
 ///      may allow other roles to grant roles by using the internal helper.
 /// @author transientlabs.xyz
-/// @custom:version 3.7.0
+/// @custom:version 4.2.0
 abstract contract OwnableAccessControlUpgradeable is OwnableUpgradeable {
     /////////////////////////////////////////////////////////////////////
     // Types
@@ -67,17 +67,27 @@ abstract contract OwnableAccessControlUpgradeable is OwnableUpgradeable {
     /////////////////////////////////////////////////////////////////////
 
     modifier onlyRole(bytes32 role) {
-        if (!hasRole(role, msg.sender)) {
-            revert NotSpecifiedRole(role);
-        }
+        _checkSpecifiedRole(role);
         _;
     }
 
     modifier onlyRoleOrOwner(bytes32 role) {
+        _checkRoleOrOwner(role);
+        _;
+    }
+
+    /// @dev Checks live in internal functions (instead of the modifier bodies) so the check isn't
+    ///      inlined into every guarded function, which keeps the creator contracts under EIP-170
+    function _checkSpecifiedRole(bytes32 role) internal view {
+        if (!hasRole(role, msg.sender)) {
+            revert NotSpecifiedRole(role);
+        }
+    }
+
+    function _checkRoleOrOwner(bytes32 role) internal view {
         if (!hasRole(role, msg.sender) && owner() != msg.sender) {
             revert NotRoleOrOwner(role);
         }
-        _;
     }
 
     /////////////////////////////////////////////////////////////////////

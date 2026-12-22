@@ -10,8 +10,18 @@ import {IRenderingContract} from "../interfaces/IRenderingContract.sol";
 /// @notice A rendering contract that maps a base uri to token id
 /// @dev Base uri should NOT end in a slash and should point to a folder of files of the format `<tokenId>`
 /// @dev Deployable directly or as an ERC-1167 minimal proxy clone (call `initialize` after cloning)
+/// @dev EXTENDING: this contract is meant to be inherited. Storage is `internal`, and the hooks `_tokenURI`, `_setBaseUri` and
+///      `__StandardRenderingContract_init` are `internal virtual`. The caller check is not overridable: `tokenURI`
+///      and `_checkNftContract` are not virtual, so only the nft contract can call `tokenURI`. A child contract can:
+///        - write its own initializer that calls `__StandardRenderingContract_init(...)` (guarded by
+///          `initializer`) to add its own setup. If it keeps the parent `initialize`, callers can still use it.
+///          If the child's extra setup is mandatory, override the parent `initialize(...)` and make it revert,
+///          so a clone cannot be front-run by calling the parent initializer before the child's setup;
+///        - override `_tokenURI` to change what is returned (the nft-contract caller check always runs first);
+///        - override `supportsInterface` and call `super.supportsInterface(interfaceId)` to add interface ids.
+///      Child storage must be appended after the parent storage; don't reorder parent variables.
 /// @author mpeyfuss
-/// @custom:version 4.1.2
+/// @custom:version 4.2.0
 contract StandardRenderingContract is Initializable, IRenderingContract {
     /////////////////////////////////////////////////////////////////////
     // TYPES
@@ -24,7 +34,7 @@ contract StandardRenderingContract is Initializable, IRenderingContract {
     /////////////////////////////////////////////////////////////////////
 
     address public nftContract;
-    string private _baseUri;
+    string internal _baseUri;
 
     /////////////////////////////////////////////////////////////////////
     // EVENTS
@@ -54,12 +64,22 @@ contract StandardRenderingContract is Initializable, IRenderingContract {
 
     /// @param initNftContract The nft contract this renderer serves
     /// @param initBaseUri The base uri (should NOT end in a slash)
-    function initialize(address initNftContract, string memory initBaseUri) external initializer {
+    function initialize(address initNftContract, string memory initBaseUri) public virtual initializer {
+        __StandardRenderingContract_init(initNftContract, initBaseUri);
+    }
+
+    /// @notice Initialization logic for StandardRenderingContract
+    /// @dev Call this from a child's initializer (the child initializer must be guarded by `initializer`)
+    /// @param initNftContract The nft contract this renderer serves
+    /// @param initBaseUri The base uri (should NOT end in a slash)
+    function __StandardRenderingContract_init(address initNftContract, string memory initBaseUri)
+        internal
+        virtual
+        onlyInitializing
+    {
         if (initNftContract == address(0) || initNftContract.code.length == 0) revert InvalidAddress();
         nftContract = initNftContract;
-        _baseUri = initBaseUri;
-
-        emit BaseUriSet(initBaseUri);
+        _setBaseUri(initBaseUri);
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -67,9 +87,10 @@ contract StandardRenderingContract is Initializable, IRenderingContract {
     /////////////////////////////////////////////////////////////////////
 
     /// @inheritdoc IRenderingContract
-    function tokenURI(uint256 tokenId) external view returns (string memory) {
-        if (msg.sender != nftContract) revert NotNftContract();
-        return string(abi.encodePacked(_baseUri, "/", tokenId.toString()));
+    /// @dev Checks the caller with `_checkNftContract`, then returns `_tokenURI(tokenId)`
+    function tokenURI(uint256 tokenId) public view returns (string memory) {
+        _checkNftContract();
+        return _tokenURI(tokenId);
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -77,7 +98,7 @@ contract StandardRenderingContract is Initializable, IRenderingContract {
     /////////////////////////////////////////////////////////////////////
 
     /// @notice Function to get the base uri used to build each token pointer (`<baseUri>/<tokenId>`)
-    function getBaseUri() external view returns (string memory) {
+    function getBaseUri() public view virtual returns (string memory) {
         return _baseUri;
     }
 
@@ -86,7 +107,29 @@ contract StandardRenderingContract is Initializable, IRenderingContract {
     /////////////////////////////////////////////////////////////////////
 
     /// @inheritdoc IERC165
-    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+    function supportsInterface(bytes4 interfaceId) public view virtual returns (bool) {
         return interfaceId == type(IERC165).interfaceId || interfaceId == type(IRenderingContract).interfaceId;
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // INTERNAL FUNCTIONS
+    /////////////////////////////////////////////////////////////////////
+
+    /// @notice Reverts unless the caller is the nft contract this renderer serves
+    /// @dev Not virtual: children can't change who may call `tokenURI`
+    function _checkNftContract() internal view {
+        if (msg.sender != nftContract) revert NotNftContract();
+    }
+
+    /// @notice Builds the uri for a token, without the caller check
+    /// @dev Override to change rendering
+    function _tokenURI(uint256 tokenId) internal view virtual returns (string memory) {
+        return string(abi.encodePacked(_baseUri, "/", tokenId.toString()));
+    }
+
+    /// @notice Sets the base uri and emits BaseUriSet
+    function _setBaseUri(string memory baseUri) internal virtual {
+        _baseUri = baseUri;
+        emit BaseUriSet(baseUri);
     }
 }

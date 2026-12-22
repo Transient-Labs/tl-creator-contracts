@@ -10,6 +10,8 @@ import {Initializable} from "@openzeppelin-contracts-5.6.1/proxy/utils/Initializ
 import {OwnableAccessControlUpgradeable} from "src/lib/OwnableAccessControlUpgradeable.sol";
 import {ITLNftDelegationRegistry} from "src/interfaces/ITLNftDelegationRegistry.sol";
 import {MockERC20} from "../utils/MockERC20.sol";
+import {MockNoReturnERC20, MockReturnFalseERC20} from "../utils/MockNonStandardERC20.sol";
+import {SafeERC20} from "@openzeppelin-contracts-5.6.1/token/ERC20/utils/SafeERC20.sol";
 import {MockERC721} from "../utils/MockERC721.sol";
 import {MockTransferValidator} from "../utils/MockTransferValidator.sol";
 import {MockRenderingContract} from "../utils/MockRenderingContract.sol";
@@ -33,6 +35,7 @@ contract ERC721TLTest is Test {
     event Transfer(address indexed from, address indexed to, uint256 indexed tokenId);
     event MetadataUpdate(uint256 tokenId);
     event BatchMetadataUpdate(uint256 startTokenId, uint256 toTokenId);
+    event RenderingContractLocked(address indexed sender, address indexed renderingContract);
     event CollectionStory(address indexed creatorAddress, string creatorName, string story);
     event CreatorStory(uint256 indexed tokenId, address indexed creatorAddress, string creatorName, string story);
     event Story(uint256 indexed tokenId, address indexed collectorAddress, string collectorName, string story);
@@ -184,7 +187,8 @@ contract ERC721TLTest is Test {
         assertTrue(tokenContract.supportsInterface(0x3397523a)); // ICreatorBase
         assertTrue(tokenContract.supportsInterface(0xad0d7f6c)); // ICreatorToken
         assertTrue(tokenContract.supportsInterface(0xd294c531)); // IERC721TL
-        assertTrue(tokenContract.supportsInterface(0xa5edeaad)); // IMutableMetadata
+        assertTrue(tokenContract.supportsInterface(0x34081aa0)); // IMutableMetadata
+        assertTrue(tokenContract.supportsInterface(0xa5edeaad)); // IMutableMetadata (old)
         assertTrue(tokenContract.supportsInterface(0x2464f17b)); // IStory
         assertTrue(tokenContract.supportsInterface(0x0d23ecb9)); // IStory (old)
         assertTrue(tokenContract.supportsInterface(0x01ffc9a7)); // ERC-165
@@ -1987,6 +1991,61 @@ contract ERC721TLTest is Test {
         assertEq(tokenContract.tokenURI(6), "newUri6");
     }
 
+    /// @notice #72 - lock rendering contract
+    function test_lockRenderingContract() public {
+        tokenContract.mint(address(this), "uri");
+        address renderer = address(new MockRenderingContract());
+        tokenContract.setRenderingContract(renderer);
+        assertFalse(tokenContract.renderingContractLocked());
+
+        vm.expectEmit(true, true, true, true);
+        emit RenderingContractLocked(address(this), renderer);
+        tokenContract.lockRenderingContract();
+        assertTrue(tokenContract.renderingContractLocked());
+
+        vm.expectRevert(IMutableMetadata.RenderingContractIsLocked.selector);
+        tokenContract.setRenderingContract(address(0));
+        vm.expectRevert(IMutableMetadata.RenderingContractIsLocked.selector);
+        tokenContract.lockRenderingContract();
+        assertEq(address(tokenContract.renderingContract()), renderer);
+        assertEq(tokenContract.tokenURI(1), "renderingContract/1");
+
+        // token uris stored on this contract can still be updated (they just aren't used while a renderer is set)
+        tokenContract.updateTokenUri(1, "newUri");
+    }
+
+    function test_lockRenderingContract_zeroAddress() public {
+        tokenContract.mint(address(this), "uri");
+        tokenContract.lockRenderingContract();
+        vm.expectRevert(IMutableMetadata.RenderingContractIsLocked.selector);
+        tokenContract.setRenderingContract(address(1));
+        assertEq(tokenContract.tokenURI(1), "uri");
+    }
+
+    function test_lockRenderingContract_accessControl(address user) public {
+        vm.assume(user != address(this));
+        address[] memory users = new address[](1);
+        users[0] = user;
+        bytes memory err =
+            abi.encodeWithSelector(OwnableAccessControlUpgradeable.NotRoleOrOwner.selector, tokenContract.ADMIN_ROLE());
+
+        // random user + mint contract can't lock
+        vm.prank(user);
+        vm.expectRevert(err);
+        tokenContract.lockRenderingContract();
+        tokenContract.setRole(tokenContract.APPROVED_MINT_CONTRACT(), users, true);
+        vm.prank(user);
+        vm.expectRevert(err);
+        tokenContract.lockRenderingContract();
+        tokenContract.setRole(tokenContract.APPROVED_MINT_CONTRACT(), users, false);
+
+        // admin can lock
+        tokenContract.setRole(tokenContract.ADMIN_ROLE(), users, true);
+        vm.prank(user);
+        tokenContract.lockRenderingContract();
+        assertTrue(tokenContract.renderingContractLocked());
+    }
+
     function test_emitMetadataUpdateEvents_renderingContractOnly() public {
         vm.expectRevert(IMutableMetadata.NotRenderingContract.selector);
         tokenContract.emitMetadataUpdateEventSingleToken(1);
@@ -2432,5 +2491,96 @@ contract ERC721TLTest is Test {
         assertEq(coin.balanceOf(address(tokenContract)), 0);
         assertEq(coin.balanceOf(address(420)), 1000);
         assertEq(nft.ownerOf(1), address(420));
+    }
+
+    /// @notice withdrawERC20 works for tokens that return no value (USDT) and reverts on a false return
+    function test_withdrawERC20_nonStandardTokens() public {
+        MockNoReturnERC20 noReturnCoin = new MockNoReturnERC20(address(tokenContract), 1000);
+        tokenContract.withdrawERC20(address(noReturnCoin), 1000, address(420));
+        assertEq(noReturnCoin.balanceOf(address(tokenContract)), 0);
+        assertEq(noReturnCoin.balanceOf(address(420)), 1000);
+
+        MockReturnFalseERC20 falseCoin = new MockReturnFalseERC20(address(tokenContract), 1000);
+        vm.expectRevert(abi.encodeWithSelector(SafeERC20.SafeERC20FailedOperation.selector, address(falseCoin)));
+        tokenContract.withdrawERC20(address(falseCoin), 1000, address(420));
+    }
+
+    /// @notice #69 - totalMinted / totalBurned
+    function test_totalMinted_totalBurned() public {
+        address[] memory addresses = new address[](2);
+        addresses[0] = address(1);
+        addresses[1] = address(2);
+        tokenContract.mint(address(this), "uri"); // 1
+        tokenContract.batchMint(address(this), 3, "batch"); // 2-4
+        tokenContract.airdrop(addresses, "air"); // 5-6
+        assertEq(tokenContract.totalMinted(), 6);
+        assertEq(tokenContract.totalBurned(), 0);
+
+        tokenContract.burn(4);
+        tokenContract.burn(1);
+        assertEq(tokenContract.totalMinted(), 6);
+        assertEq(tokenContract.totalBurned(), 2);
+        assertEq(tokenContract.totalSupply(), 4);
+    }
+
+    /// @notice #70 - binary search over many batch mints interleaved with single mints
+    function test_batchLookup_manyBatches(uint8 numBatches, uint8 seed) public {
+        numBatches = uint8(bound(numBatches, 1, 40));
+        uint256 id = 0;
+        for (uint256 b = 0; b < numBatches; b++) {
+            address creator = address(uint160(1000 + b));
+            uint256 size = 2 + (uint256(keccak256(abi.encode(seed, b))) % 5);
+            tokenContract.batchMint(creator, uint128(size), string(abi.encodePacked("batch", b.toString())));
+            for (uint256 k = 0; k < size; k++) {
+                id++;
+                assertEq(tokenContract.ownerOf(id), creator);
+                assertEq(tokenContract.tokenURI(id), string(abi.encodePacked("batch", b.toString(), "/", k.toString())));
+            }
+            if (b % 3 == 0) {
+                tokenContract.mint(address(this), "single");
+                id++;
+                assertEq(tokenContract.ownerOf(id), address(this));
+                assertEq(tokenContract.tokenURI(id), "single");
+            }
+        }
+        // re-check everything after all batches exist (lookup across the full sorted array)
+        uint256 check = 0;
+        for (uint256 b = 0; b < numBatches; b++) {
+            uint256 size = 2 + (uint256(keccak256(abi.encode(seed, b))) % 5);
+            for (uint256 k = 0; k < size; k++) {
+                check++;
+                assertEq(tokenContract.ownerOf(check), address(uint160(1000 + b)));
+                assertEq(
+                    tokenContract.tokenURI(check), string(abi.encodePacked("batch", b.toString(), "/", k.toString()))
+                );
+            }
+            if (b % 3 == 0) {
+                check++;
+                assertEq(tokenContract.tokenURI(check), "single");
+            }
+        }
+        assertEq(check, id);
+        vm.expectRevert();
+        tokenContract.ownerOf(id + 1);
+    }
+
+    /// @notice #70 - lookup gas stays flat-ish as batch count grows
+    function test_batchLookup_gas() public {
+        for (uint256 b = 0; b < 100; b++) {
+            tokenContract.batchMint(
+                address(this), 2, "https://arweave.net/some-long-base-uri-to-make-strings-multi-slot"
+            );
+        }
+        uint256 g = gasleft();
+        tokenContract.ownerOf(199);
+        uint256 ownerGas = g - gasleft();
+        g = gasleft();
+        tokenContract.tokenURI(199);
+        uint256 uriGas = g - gasleft();
+        emit log_named_uint("ownerOf gas (last of 100 batches)", ownerGas);
+        emit log_named_uint("tokenURI gas (last of 100 batches)", uriGas);
+        // v4.1.2 linear scan: ~501k (ownerOf) / ~593k (tokenURI) for this setup
+        assertLt(ownerGas, 100_000);
+        assertLt(uriGas, 150_000);
     }
 }

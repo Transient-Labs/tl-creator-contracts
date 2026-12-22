@@ -5,11 +5,11 @@ out = 'out'
 libs = ["dependencies"]
 auto_detect_solc = true
 optimizer = true
-optimizer_runs = 2000
+optimizer_runs = 6900
 bytecode_hash = "none"
 cbor_metadata = false
 verbosity = 3
-gas_reports = ["ERC721TL", "ERC1155TL", "TRACE", "ERC7160TL", "ERC7160TLEditions"]
+gas_reports = ["ERC721TL", "ERC1155TL", "TRACE", "ERC7160TL"]
 fs_permissions = [{ access = "read-write", path = "./"}]
 show_progress = true
 
