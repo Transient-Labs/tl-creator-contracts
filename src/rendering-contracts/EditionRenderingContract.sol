@@ -5,28 +5,33 @@ import {Initializable} from "@openzeppelin-contracts-upgradeable-5.6.1/proxy/uti
 import {IERC165} from "@openzeppelin-contracts-5.6.1/utils/introspection/IERC165.sol";
 import {IRenderingContract} from "../interfaces/IRenderingContract.sol";
 
-/// @title Edition Rendering Contract
+/// @title Edition Rendering Contract Base
 /// @notice A rendering contract that returns a single uri for ERC-721 editions
-/// @dev Deployable directly or as an ERC-1167 minimal proxy clone (call `initialize` after cloning)
-/// @dev EXTENDING: this contract is meant to be inherited. Storage is `internal`, and the hooks `_tokenURI`, `_setUri` and
-///      `__EditionRenderingContract_init` are `internal virtual`. The caller check is not overridable: `tokenURI`
-///      and `_checkNftContract` are not virtual, so only the nft contract can call `tokenURI`. A child contract can:
-///        - write its own initializer that calls `__EditionRenderingContract_init(...)` (guarded by
-///          `initializer`) to add its own setup. If it keeps the parent `initialize`, callers can still use it.
-///          If the child's extra setup is mandatory, override the parent `initialize(...)` and make it revert,
-///          so a clone cannot be front-run by calling the parent initializer before the child's setup;
-///        - override `_tokenURI` to change what is returned (the nft-contract caller check always runs first);
-///        - override `supportsInterface` and call `super.supportsInterface(interfaceId)` to add interface ids.
-///      Child storage must be appended after the parent storage; don't reorder parent variables.
+/// @dev Inherit EditionRenderingContractBase and call __EditionRenderingContract_init from your own initializer.
+///      The base has no public initializer. Override _tokenURI to customize rendering after the NFT caller check.
 /// @author mpeyfuss
 /// @custom:version 4.2.0
-contract EditionRenderingContract is Initializable, IRenderingContract {
+abstract contract EditionRenderingContractBase is Initializable, IRenderingContract {
     /////////////////////////////////////////////////////////////////////
     // STORAGE
     /////////////////////////////////////////////////////////////////////
 
-    address public nftContract;
-    string internal _uri;
+    /// @custom:storage-location erc7201:transientlabs.storage.EditionRenderingContract
+    struct EditionRenderingContractStorage {
+        address nftContract;
+        string uri;
+    }
+
+    // keccak256(abi.encode(uint256(keccak256("transientlabs.storage.EditionRenderingContract")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant EditionRenderingContractStorageLocation =
+        0x53247f728159e58ce1d95310c412ca8183fd2b97ab46990979fc19598f15cf00;
+
+    /// @dev Access the renderer's ERC-7201 namespace independently of child storage.
+    function _getEditionRenderingContractStorage() internal pure returns (EditionRenderingContractStorage storage $) {
+        assembly ("memory-safe") {
+            $.slot := EditionRenderingContractStorageLocation
+        }
+    }
 
     /////////////////////////////////////////////////////////////////////
     // EVENTS
@@ -54,12 +59,6 @@ contract EditionRenderingContract is Initializable, IRenderingContract {
     // INITIALIZER
     /////////////////////////////////////////////////////////////////////
 
-    /// @param initNftContract The nft contract this renderer serves
-    /// @param initUri The single uri returned for every token
-    function initialize(address initNftContract, string memory initUri) public virtual initializer {
-        __EditionRenderingContract_init(initNftContract, initUri);
-    }
-
     /// @notice Initialization logic for EditionRenderingContract
     /// @dev Call this from a child's initializer (the child initializer must be guarded by `initializer`)
     /// @param initNftContract The nft contract this renderer serves
@@ -70,7 +69,7 @@ contract EditionRenderingContract is Initializable, IRenderingContract {
         onlyInitializing
     {
         if (initNftContract == address(0) || initNftContract.code.length == 0) revert InvalidAddress();
-        nftContract = initNftContract;
+        _getEditionRenderingContractStorage().nftContract = initNftContract;
         _setUri(initUri);
     }
 
@@ -89,9 +88,14 @@ contract EditionRenderingContract is Initializable, IRenderingContract {
     // READ FUNCTIONS
     /////////////////////////////////////////////////////////////////////
 
+    /// @notice The NFT contract served by this renderer.
+    function nftContract() public view returns (address) {
+        return _getEditionRenderingContractStorage().nftContract;
+    }
+
     /// @notice Function to get the single uri returned for every token
     function getUri() public view virtual returns (string memory) {
-        return _uri;
+        return _getEditionRenderingContractStorage().uri;
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -110,7 +114,7 @@ contract EditionRenderingContract is Initializable, IRenderingContract {
     /// @notice Reverts unless the caller is the nft contract this renderer serves
     /// @dev Not virtual: children can't change who may call `tokenURI`
     function _checkNftContract() internal view {
-        if (msg.sender != nftContract) revert NotNftContract();
+        if (msg.sender != nftContract()) revert NotNftContract();
     }
 
     /// @notice Builds the uri for a token, without the caller check
@@ -123,12 +127,27 @@ contract EditionRenderingContract is Initializable, IRenderingContract {
         virtual
         returns (string memory)
     {
-        return _uri;
+        return _getEditionRenderingContractStorage().uri;
     }
 
     /// @notice Sets the single uri and emits UriSet
     function _setUri(string memory uri) internal virtual {
-        _uri = uri;
+        _getEditionRenderingContractStorage().uri = uri;
         emit UriSet(uri);
+    }
+}
+
+/// @title Edition Rendering Contract
+/// @notice Deploy directly or as an ERC-1167 clone. For a custom initializer, inherit EditionRenderingContractBase.
+/// @custom:version 4.2.0
+contract EditionRenderingContract is EditionRenderingContractBase {
+    /// @param disable Disable initialization on the implementation when deploying for clones.
+    constructor(bool disable) EditionRenderingContractBase(disable) {}
+
+    /// @notice Initialize the renderer for one NFT contract.
+    /// @param initNftContract The nft contract this renderer serves
+    /// @param initUri The single uri returned for every token
+    function initialize(address initNftContract, string memory initUri) external initializer {
+        __EditionRenderingContract_init(initNftContract, initUri);
     }
 }

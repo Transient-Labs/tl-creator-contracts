@@ -3,28 +3,42 @@ pragma solidity 0.8.30;
 
 import "forge-std-1.14.0/Test.sol";
 import {Initializable} from "@openzeppelin-contracts-upgradeable-5.6.1/proxy/utils/Initializable.sol";
+import {SlotDerivation} from "@openzeppelin-contracts-5.6.1/utils/SlotDerivation.sol";
 import {Clones} from "@openzeppelin-contracts-5.6.1/proxy/Clones.sol";
 import {ERC721TL} from "src/erc-721/ERC721TL.sol";
-import {StandardRenderingContract} from "src/rendering-contracts/StandardRenderingContract.sol";
-import {EditionRenderingContract} from "src/rendering-contracts/EditionRenderingContract.sol";
-import {GenArtRenderingContract} from "src/rendering-contracts/GenArtRenderingContract.sol";
+import {IGenArtRenderingContract} from "src/interfaces/IGenArtRenderingContract.sol";
+import {
+    StandardRenderingContract,
+    StandardRenderingContractBase
+} from "src/rendering-contracts/StandardRenderingContract.sol";
+import {
+    EditionRenderingContract,
+    EditionRenderingContractBase
+} from "src/rendering-contracts/EditionRenderingContract.sol";
+import {
+    GenArtRenderingContract,
+    GenArtRenderingContractBase
+} from "src/rendering-contracts/GenArtRenderingContract.sol";
 
-/// @dev Child of StandardRenderingContract: adds a field in its own initializer, appends ".json" in _tokenURI,
+/// @dev Child of StandardRenderingContractBase: adds a field in its own initializer, appends ".json" in _tokenURI,
 ///      reports an extra interface id, and reuses _setBaseUri.
-contract ChildStandardRenderer is StandardRenderingContract {
+contract ChildStandardRenderer is StandardRenderingContractBase {
     bytes4 public constant CHILD_INTERFACE_ID = 0x12345678;
 
     uint256 internal _suffixVersion;
 
     event SuffixVersionSet(uint256 version);
 
-    constructor(bool disable) StandardRenderingContract(disable) {}
+    constructor(bool disable) StandardRenderingContractBase(disable) {}
 
     /// @dev Own initializer: chains the parent init, then sets the child's field
-    function initialize(address initNftContract, string memory initBaseUri, uint256 suffixVersion) public initializer {
+    function initialize(address initNftContract, string memory initBaseUri, uint256 initSuffixVersion)
+        public
+        initializer
+    {
         __StandardRenderingContract_init(initNftContract, initBaseUri);
-        _suffixVersion = suffixVersion;
-        emit SuffixVersionSet(suffixVersion);
+        _suffixVersion = initSuffixVersion;
+        emit SuffixVersionSet(initSuffixVersion);
     }
 
     function suffixVersion() external view returns (uint256) {
@@ -33,7 +47,7 @@ contract ChildStandardRenderer is StandardRenderingContract {
 
     /// @dev Exposes the internal base uri and the internal setter to show children can use them
     function childBaseUri() external view returns (string memory) {
-        return _baseUri;
+        return _getStandardRenderingContractStorage().baseUri;
     }
 
     function childSetBaseUri(string memory baseUri) external {
@@ -49,10 +63,10 @@ contract ChildStandardRenderer is StandardRenderingContract {
     }
 }
 
-/// @dev Child of EditionRenderingContract with its own initializer and a _tokenURI override.
+/// @dev Child of EditionRenderingContractBase with its own initializer and a _tokenURI override.
 ///      The caller gate (`tokenURI`, `_checkNftContract`) is not virtual, so it can't be overridden.
-contract ChildEditionRenderer is EditionRenderingContract {
-    constructor(bool disable) EditionRenderingContract(disable) {}
+contract ChildEditionRenderer is EditionRenderingContractBase {
+    constructor(bool disable) EditionRenderingContractBase(disable) {}
 
     function initializeFromChild(address initNftContract, string memory initUri) public initializer {
         __EditionRenderingContract_init(initNftContract, initUri);
@@ -63,14 +77,14 @@ contract ChildEditionRenderer is EditionRenderingContract {
     }
 }
 
-/// @dev Child of GenArtRenderingContract that adds its own setter for EXTRA_SENDER, reusing the internal setter.
+/// @dev Child of GenArtRenderingContractBase that adds its own setter for EXTRA_SENDER, reusing the internal setter.
 ///      `_isApprovedSender` and the parent setters are not virtual, so the parent's caller checks can't be changed.
-contract ChildGenArtRenderer is GenArtRenderingContract {
+contract ChildGenArtRenderer is GenArtRenderingContractBase {
     error NotExtraSender();
 
     address public immutable EXTRA_SENDER;
 
-    constructor(bool disable, address extraSender) GenArtRenderingContract(disable) {
+    constructor(bool disable, address extraSender) GenArtRenderingContractBase(disable) {
         EXTRA_SENDER = extraSender;
     }
 
@@ -95,7 +109,9 @@ contract ChildGenArtRenderer is GenArtRenderingContract {
 contract RenderingInheritanceTest is Test {
     event BaseUriSet(string baseUri);
     event UriSet(string uri);
+    event SuffixVersionSet(uint256 version);
     event BatchMetadataUpdate(uint256 _fromTokenId, uint256 _toTokenId);
+    event MetadataUpdate(uint256 tokenId);
 
     ERC721TL public nft;
     address public constant EXTRA = address(0xE47A);
@@ -123,6 +139,8 @@ contract RenderingInheritanceTest is Test {
 
         vm.expectEmit(true, true, true, true, address(child));
         emit BaseUriSet("ipfs://child-base");
+        vm.expectEmit(true, true, true, true, address(child));
+        emit SuffixVersionSet(7);
         child.initialize(address(nft), "ipfs://child-base", 7);
 
         // parent state set by __StandardRenderingContract_init
@@ -135,16 +153,32 @@ contract RenderingInheritanceTest is Test {
 
     function test_child_initChaining_rejectsInvalidNft() public {
         ChildStandardRenderer child = new ChildStandardRenderer(false);
-        vm.expectRevert(StandardRenderingContract.InvalidAddress.selector);
+        vm.expectRevert(StandardRenderingContractBase.InvalidAddress.selector);
         child.initialize(address(0), "ipfs://child-base", 7);
     }
 
-    function test_child_parentInitializeStillWorks() public {
-        // the inherited parent initializer is still callable and sets the parent state only
-        ChildStandardRenderer child = new ChildStandardRenderer(false);
-        child.initialize(address(nft), "ipfs://parent-init");
-        assertEq(child.getBaseUri(), "ipfs://parent-init");
-        assertEq(child.suffixVersion(), 0);
+    /// @dev Check the namespace independently of the precomputed storage locations in the bases.
+    function _assertNamespace(address renderer, string memory namespace, uint256 childValue) internal view {
+        bytes32 root = SlotDerivation.erc7201Slot(namespace);
+        assertEq(vm.load(renderer, root), bytes32(uint256(uint160(address(nft)))));
+        assertEq(vm.load(renderer, bytes32(0)), bytes32(childValue));
+    }
+
+    /// @dev A fresh clone has no two-argument initializer. Its own initializer must still succeed.
+    function testFuzz_child_onlyOwnInitializer(uint256 version) public {
+        ChildStandardRenderer impl = new ChildStandardRenderer(true);
+        ChildStandardRenderer child = ChildStandardRenderer(Clones.clone(address(impl)));
+        vm.expectRevert(bytes(""));
+        StandardRenderingContract(address(child)).initialize(address(nft), "ipfs://wrong");
+
+        vm.expectEmit(true, true, true, true, address(child));
+        emit BaseUriSet("ipfs://child");
+        vm.expectEmit(true, true, true, true, address(child));
+        emit SuffixVersionSet(version);
+        child.initialize(address(nft), "ipfs://child", version);
+        _assertNamespace(address(child), "transientlabs.storage.StandardRenderingContract", version);
+        assertEq(child.suffixVersion(), version);
+        assertEq(child.getBaseUri(), "ipfs://child");
     }
 
     function test_child_tokenURIOverride() public {
@@ -158,7 +192,7 @@ contract RenderingInheritanceTest is Test {
     function test_child_gateStillEnforced() public {
         ChildStandardRenderer child = _deployChild();
 
-        vm.expectRevert(StandardRenderingContract.NotNftContract.selector);
+        vm.expectRevert(StandardRenderingContractBase.NotNftContract.selector);
         child.tokenURI(1);
 
         vm.prank(address(nft));
@@ -179,17 +213,6 @@ contract RenderingInheritanceTest is Test {
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         child.initialize(address(nft), "ipfs://again", 8);
-
-        vm.expectRevert(Initializable.InvalidInitialization.selector);
-        child.initialize(address(nft), "ipfs://again");
-    }
-
-    function test_child_parentInitThenChildInitReverts() public {
-        ChildStandardRenderer child = new ChildStandardRenderer(false);
-        child.initialize(address(nft), "ipfs://parent-init");
-
-        vm.expectRevert(Initializable.InvalidInitialization.selector);
-        child.initialize(address(nft), "ipfs://child-base", 7);
     }
 
     function test_child_implementationConstructorDisable() public {
@@ -222,7 +245,10 @@ contract RenderingInheritanceTest is Test {
     /////////////////////////////////////////////////////////////////////
 
     function test_editionChild_initAndTokenURIOverride() public {
-        ChildEditionRenderer child = new ChildEditionRenderer(false);
+        ChildEditionRenderer impl = new ChildEditionRenderer(true);
+        ChildEditionRenderer child = ChildEditionRenderer(Clones.clone(address(impl)));
+        vm.expectRevert(bytes(""));
+        EditionRenderingContract(address(child)).initialize(address(nft), "ipfs://wrong");
 
         vm.expectEmit(true, true, true, true, address(child));
         emit UriSet("ipfs://edition");
@@ -230,8 +256,9 @@ contract RenderingInheritanceTest is Test {
 
         assertEq(child.nftContract(), address(nft));
         assertEq(child.getUri(), "ipfs://edition");
+        _assertNamespace(address(child), "transientlabs.storage.EditionRenderingContract", 0);
         // gate can't be overridden: only the nft contract may call tokenURI
-        vm.expectRevert(EditionRenderingContract.NotNftContract.selector);
+        vm.expectRevert(EditionRenderingContractBase.NotNftContract.selector);
         child.tokenURI(1);
         vm.prank(address(nft));
         assertEq(child.tokenURI(1), "ipfs://edition?edition");
@@ -239,9 +266,8 @@ contract RenderingInheritanceTest is Test {
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         child.initializeFromChild(address(nft), "ipfs://edition");
 
-        ChildEditionRenderer impl = new ChildEditionRenderer(true);
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        impl.initialize(address(nft), "ipfs://edition");
+        impl.initializeFromChild(address(nft), "ipfs://edition");
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -249,8 +275,15 @@ contract RenderingInheritanceTest is Test {
     /////////////////////////////////////////////////////////////////////
 
     function test_genArtChild_initChainingAndOwnSetter() public {
-        ChildGenArtRenderer child = new ChildGenArtRenderer(false, EXTRA);
+        ChildGenArtRenderer impl = new ChildGenArtRenderer(true, EXTRA);
+        ChildGenArtRenderer child = ChildGenArtRenderer(Clones.clone(address(impl)));
+        vm.expectRevert(bytes(""));
+        GenArtRenderingContract(address(child)).initialize(address(nft), "ipfs://wrong");
+
+        vm.expectEmit(true, true, true, true, address(child));
+        emit BaseUriSet("https://render-gen-art.com");
         child.initialize(address(nft), "https://render-gen-art.com", 42);
+        _assertNamespace(address(child), "transientlabs.storage.GenArtRenderingContract", 42);
         nft.setRenderingContract(address(child));
 
         assertEq(child.nftContract(), address(nft));
@@ -269,7 +302,7 @@ contract RenderingInheritanceTest is Test {
 
         // but not the parent setters, whose caller check can't be overridden
         vm.prank(EXTRA);
-        vm.expectRevert(GenArtRenderingContract.NotApprovedSender.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotApprovedSender.selector);
         child.setBaseUri("ipfs://nope");
 
         // and others can't use the child's setter
@@ -280,25 +313,47 @@ contract RenderingInheritanceTest is Test {
         // owner still allowed via super
         child.setScriptUri("ipfs://script");
         assertEq(child.getScriptUri(), "ipfs://script");
+        assertEq(child.extraMarker(), 42);
 
         // others still rejected
         vm.prank(address(0xBEEF));
-        vm.expectRevert(GenArtRenderingContract.NotApprovedSender.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotApprovedSender.selector);
         child.setBaseUri("ipfs://nope");
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         child.initialize(address(nft), "https://other", 1);
 
-        ChildGenArtRenderer impl = new ChildGenArtRenderer(true, EXTRA);
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         impl.initialize(address(nft), "https://render-gen-art.com", 1);
+    }
+
+    function test_genArtChild_cloneStorageIsolation() public {
+        ChildGenArtRenderer impl = new ChildGenArtRenderer(true, EXTRA);
+        ChildGenArtRenderer first = ChildGenArtRenderer(Clones.clone(address(impl)));
+        ChildGenArtRenderer second = ChildGenArtRenderer(Clones.clone(address(impl)));
+        first.initialize(address(nft), "ipfs://first", 7);
+        second.initialize(address(nft), "ipfs://second", 8);
+        nft.setRenderingContract(address(first));
+
+        bytes32 value = keccak256("seed");
+        vm.expectEmit(true, true, true, true, address(nft));
+        emit MetadataUpdate(1);
+        vm.expectEmit(true, true, true, true, address(first));
+        emit IGenArtRenderingContract.SeedSet(1, true, value);
+        first.setSeed(1, IGenArtRenderingContract.Seed(true, value));
+
+        assertEq(first.getSeed(1).seed, value);
+        assertFalse(second.getSeed(1).enabled);
+        assertEq(second.getBaseUri(), "ipfs://second");
+        assertEq(first.extraMarker(), 7);
+        assertEq(second.extraMarker(), 8);
     }
 
     function test_genArtChild_gateStillEnforced() public {
         ChildGenArtRenderer child = new ChildGenArtRenderer(false, EXTRA);
         child.initialize(address(nft), "https://render-gen-art.com", 1);
 
-        vm.expectRevert(GenArtRenderingContract.NotNftContract.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotNftContract.selector);
         child.tokenURI(1);
     }
 }

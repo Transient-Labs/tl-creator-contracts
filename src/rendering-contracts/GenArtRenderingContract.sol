@@ -7,7 +7,7 @@ import {IERC165} from "@openzeppelin-contracts-5.6.1/utils/introspection/IERC165
 import {IGenArtRenderingContract, IRenderingContract} from "../interfaces/IGenArtRenderingContract.sol";
 import {ERC721TL} from "../erc-721/ERC721TL.sol";
 
-/// @title Generative Art Rendering Contract
+/// @title Generative Art Rendering Contract Base
 /// @notice A rendering contract for generative art (ERC721TL only)
 /// @author mpeyfuss
 /// @dev DETECTION: this contract reports `type(IGenArtRenderingContract).interfaceId` via ERC-165
@@ -52,26 +52,12 @@ import {ERC721TL} from "../erc-721/ERC721TL.sol";
 ///      calling `setSeed`). Note that `ADMIN_ROLE` is NFT-wide: such a helper gains full creator-admin power
 ///      (mint, royalties, etc.), not a rendering-scoped subset — grant it only to trusted, immutable contracts.
 ///
-/// @dev Deployable directly or as an ERC-1167 minimal proxy clone (call `initialize` after cloning).
-///
-/// @dev EXTENDING: this contract is meant to be inherited. Storage is `internal`, getters are `public virtual`, and
-///      the hooks `_tokenURI`, `_totalMinted`, `_setBaseUri`, `_setScriptUri`, `_setExtraParams`, `_setSeed`,
-///      `_setActiveScriptVersion`, `_storeScriptChunk` and `__GenArtRenderingContract_init` are `internal virtual`.
-///      The caller checks are not overridable: `tokenURI`, the public setters, `_checkNftContract` and
-///      `_isApprovedSender` are not virtual, so only the nft contract can call `tokenURI` and only the nft owner or
-///      an admin can call the setters. A child contract can:
-///        - write its own initializer that calls `__GenArtRenderingContract_init(...)` (guarded by
-///          `initializer`) to add its own setup. If it keeps the parent `initialize`, callers can still use it.
-///          If the child's extra setup is mandatory, override the parent `initialize(...)` and make it revert,
-///          so a clone cannot be front-run by calling the parent initializer before the child's setup;
-///        - override `_tokenURI` to change what is returned (the nft-contract caller check always runs first);
-///        - override the internal setters to change what a setter does (the caller check always runs first);
-///        - call the internal setters from its own functions to reuse their storage writes, metadata refresh and
-///          events. Those functions must do their own caller checks;
-///        - override `supportsInterface` and call `super.supportsInterface(interfaceId)` to add interface ids.
-///      Child storage must be appended after the parent storage; don't reorder parent variables.
+/// @dev Inherit GenArtRenderingContractBase and call __GenArtRenderingContract_init from your own initializer.
+///      The base has no public initializer. Override _tokenURI to customize rendering after the NFT caller check.
+///      The public setters check the NFT owner or admin before calling the internal hooks.
+///      Child functions that call these hooks directly must provide their own authorization checks.
 /// @custom:version 4.2.0
-contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
+abstract contract GenArtRenderingContractBase is Initializable, IGenArtRenderingContract {
     /////////////////////////////////////////////////////////////////////
     // TYPES
     /////////////////////////////////////////////////////////////////////
@@ -84,14 +70,26 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
 
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
 
-    address public nftContract;
+    /// @custom:storage-location erc7201:transientlabs.storage.GenArtRenderingContract
+    struct GenArtRenderingContractStorage {
+        address nftContract;
+        mapping(uint256 tokenId => ExtraParams[]) extraParams;
+        mapping(uint256 tokenId => Seed) seeds;
+        string baseUri;
+        string scriptUri;
+        uint256 activeScriptVersion;
+    }
 
-    mapping(uint256 tokenId => ExtraParams[]) internal _extraParams;
-    mapping(uint256 tokenId => Seed) internal _seeds;
+    // keccak256(abi.encode(uint256(keccak256("transientlabs.storage.GenArtRenderingContract")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant GenArtRenderingContractStorageLocation =
+        0x21365de817a3f9df7cbdff7defb72553622475ebe6a3fed56cd31d1359ad8400;
 
-    string internal _baseUri;
-    string internal _scriptUri;
-    uint256 internal _activeScriptVersion;
+    /// @dev Access the renderer's ERC-7201 namespace independently of child storage.
+    function _getGenArtRenderingContractStorage() internal pure returns (GenArtRenderingContractStorage storage $) {
+        assembly ("memory-safe") {
+            $.slot := GenArtRenderingContractStorageLocation
+        }
+    }
 
     /////////////////////////////////////////////////////////////////////
     // ERRORS
@@ -115,12 +113,6 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     // INITIALIZER
     /////////////////////////////////////////////////////////////////////
 
-    /// @param initNftContract The nft contract this renderer serves
-    /// @param initBaseUri The base uri used to build the token pointer (`<baseUri>/<tokenId>`)
-    function initialize(address initNftContract, string memory initBaseUri) public virtual initializer {
-        __GenArtRenderingContract_init(initNftContract, initBaseUri);
-    }
-
     /// @notice Initialization logic for GenArtRenderingContract
     /// @dev Call this from a child's initializer (the child initializer must be guarded by `initializer`)
     /// @param initNftContract The nft contract this renderer serves
@@ -131,9 +123,10 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
         onlyInitializing
     {
         if (initNftContract == address(0) || initNftContract.code.length == 0) revert InvalidAddress();
-        nftContract = initNftContract;
-        _activeScriptVersion = 1;
-        _baseUri = initBaseUri;
+        GenArtRenderingContractStorage storage $ = _getGenArtRenderingContractStorage();
+        $.nftContract = initNftContract;
+        $.activeScriptVersion = 1;
+        $.baseUri = initBaseUri;
 
         // no metadata refresh: this renderer isn't set on the nft contract yet
         emit BaseUriSet(initBaseUri);
@@ -227,29 +220,34 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     // GEN ART READ FUNCTIONS
     /////////////////////////////////////////////////////////////////////
 
+    /// @notice The NFT contract served by this renderer.
+    function nftContract() public view returns (address) {
+        return _getGenArtRenderingContractStorage().nftContract;
+    }
+
     /// @inheritdoc IGenArtRenderingContract
     function getActiveScriptVersion() public view virtual returns (uint256) {
-        return _activeScriptVersion;
+        return _getGenArtRenderingContractStorage().activeScriptVersion;
     }
 
     /// @inheritdoc IGenArtRenderingContract
     function getBaseUri() public view virtual returns (string memory) {
-        return _baseUri;
+        return _getGenArtRenderingContractStorage().baseUri;
     }
 
     /// @inheritdoc IGenArtRenderingContract
     function getExtraParams(uint256 tokenId) public view virtual returns (ExtraParams[] memory) {
-        return _extraParams[tokenId];
+        return _getGenArtRenderingContractStorage().extraParams[tokenId];
     }
 
     /// @inheritdoc IGenArtRenderingContract
     function getScriptUri() public view virtual returns (string memory) {
-        return _scriptUri;
+        return _getGenArtRenderingContractStorage().scriptUri;
     }
 
     /// @inheritdoc IGenArtRenderingContract
     function getSeed(uint256 tokenId) public view virtual returns (Seed memory) {
-        return _seeds[tokenId];
+        return _getGenArtRenderingContractStorage().seeds[tokenId];
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -280,25 +278,25 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     /// @dev Checks the nft contract to verify that the sender is either the owner or an admin.
     ///      Not virtual: children can't change who may call the setters.
     function _isApprovedSender(address sender) internal view returns (bool) {
-        ERC721TL nft = ERC721TL(nftContract);
+        ERC721TL nft = ERC721TL(nftContract());
         return nft.owner() == sender || nft.hasRole(ADMIN_ROLE, sender);
     }
 
     /// @notice Reverts unless the caller is the nft contract this renderer serves
     /// @dev Not virtual: children can't change who may call `tokenURI`
     function _checkNftContract() internal view {
-        if (msg.sender != nftContract) revert NotNftContract();
+        if (msg.sender != nftContract()) revert NotNftContract();
     }
 
     /// @notice Builds the uri for a token, without the caller check
     /// @dev Override to change rendering
     function _tokenURI(uint256 tokenId) internal view virtual returns (string memory) {
-        return string(abi.encodePacked(_baseUri, "/", tokenId.toString()));
+        return string(abi.encodePacked(_getGenArtRenderingContractStorage().baseUri, "/", tokenId.toString()));
     }
 
     /// @notice Asks the nft contract to emit a batch metadata update for all minted tokens
     function _refreshAllMetadata() internal virtual {
-        ERC721TL nft = ERC721TL(nftContract);
+        ERC721TL nft = ERC721TL(nftContract());
         uint256 minted = _totalMinted(nft);
         if (minted > 0) nft.emitMetadataUpdateEventBatchToken(1, minted);
     }
@@ -306,7 +304,7 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     /// @notice Sets the base uri, refreshes all token metadata and emits BaseUriSet
     /// @dev Does not check the caller
     function _setBaseUri(string memory newBaseUri) internal virtual {
-        _baseUri = newBaseUri;
+        _getGenArtRenderingContractStorage().baseUri = newBaseUri;
         _refreshAllMetadata();
         emit BaseUriSet(newBaseUri);
     }
@@ -314,7 +312,7 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     /// @notice Sets the script uri, refreshes all token metadata and emits ScriptUriSet
     /// @dev Does not check the caller
     function _setScriptUri(string memory newScriptUri) internal virtual {
-        _scriptUri = newScriptUri;
+        _getGenArtRenderingContractStorage().scriptUri = newScriptUri;
         _refreshAllMetadata();
         emit ScriptUriSet(newScriptUri);
     }
@@ -322,12 +320,13 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     /// @notice Replaces a token's extra params, refreshes the token's metadata and emits ExtraParamsSet
     /// @dev Does not check the caller
     function _setExtraParams(uint256 tokenId, ExtraParams[] memory extraParams) internal virtual {
-        delete _extraParams[tokenId];
+        GenArtRenderingContractStorage storage $ = _getGenArtRenderingContractStorage();
+        delete $.extraParams[tokenId];
         for (uint256 i; i < extraParams.length; ++i) {
-            _extraParams[tokenId].push(extraParams[i]);
+            $.extraParams[tokenId].push(extraParams[i]);
         }
 
-        ERC721TL(nftContract).emitMetadataUpdateEventSingleToken(tokenId);
+        ERC721TL(nftContract()).emitMetadataUpdateEventSingleToken(tokenId);
 
         emit ExtraParamsSet(tokenId, extraParams);
     }
@@ -335,9 +334,9 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     /// @notice Sets a token's seed override, refreshes the token's metadata and emits SeedSet
     /// @dev Does not check the caller
     function _setSeed(uint256 tokenId, Seed memory seed) internal virtual {
-        _seeds[tokenId] = seed;
+        _getGenArtRenderingContractStorage().seeds[tokenId] = seed;
 
-        ERC721TL(nftContract).emitMetadataUpdateEventSingleToken(tokenId);
+        ERC721TL(nftContract()).emitMetadataUpdateEventSingleToken(tokenId);
 
         emit SeedSet(tokenId, seed.enabled, seed.seed);
     }
@@ -347,7 +346,7 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     function _setActiveScriptVersion(uint256 version) internal virtual {
         if (version == 0) revert InvalidScriptVersion();
 
-        _activeScriptVersion = version;
+        _getGenArtRenderingContractStorage().activeScriptVersion = version;
         _refreshAllMetadata();
 
         emit ActiveScriptVersionSet(version);
@@ -357,5 +356,20 @@ contract GenArtRenderingContract is Initializable, IGenArtRenderingContract {
     /// @dev Does not check the caller
     function _storeScriptChunk(uint256 version, uint256 chunkIndex, bytes memory chunk) internal virtual {
         emit GenerativeScriptChunk(version, chunkIndex, chunk);
+    }
+}
+
+/// @title Generative Art Rendering Contract
+/// @notice Deploy directly or as an ERC-1167 clone. For a custom initializer, inherit GenArtRenderingContractBase.
+/// @custom:version 4.2.0
+contract GenArtRenderingContract is GenArtRenderingContractBase {
+    /// @param disable Disable initialization on the implementation when deploying for clones.
+    constructor(bool disable) GenArtRenderingContractBase(disable) {}
+
+    /// @notice Initialize the renderer for one NFT contract.
+    /// @param initNftContract The nft contract this renderer serves
+    /// @param initBaseUri The base uri used to build the token pointer (`<baseUri>/<tokenId>`)
+    function initialize(address initNftContract, string memory initBaseUri) external initializer {
+        __GenArtRenderingContract_init(initNftContract, initBaseUri);
     }
 }

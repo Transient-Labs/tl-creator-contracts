@@ -61,6 +61,48 @@ A renderer for generative art (ERC721TL only). `tokenURI` returns a stable `<bas
 ### Access & composability
 Renderer state changes are gated by deferring to the served NFT: the caller must be the NFT's `owner()` or hold `ADMIN_ROLE` on it. The renderers keep no access list of their own, so additional systems compose by being granted `ADMIN_ROLE` on the NFT — for example an admin param-helper, or a collector-seed forwarder that verifies `ownerOf(tokenId)` before calling `setSeed`. Because `ADMIN_ROLE` is NFT-wide (full creator-admin power, not a rendering-scoped subset), only grant it to trusted contracts.
 
+### Deploying a stock renderer
+The repository includes three ready-to-deploy implementations. Use `FOLDER=src/rendering-contracts` and set `CONTRACT` to `StandardRenderingContract`, `EditionRenderingContract` or `GenArtRenderingContract`. The contracts ending in `Base` are abstract and intended for inheritance.
+
+For a clone implementation, set `CONSTRUCTOR_ARGS` in `.env` to the output of `cast abi-encode 'constructor(bool)' true`. This disables initialization on the implementation. With the deployment environment configured, the following command **broadcasts to all configured testnets**.
+
+```sh
+make deploy_testnets FOLDER=src/rendering-contracts CONTRACT=StandardRenderingContract
+```
+
+Create and initialize each clone in one transaction with `initialize(nftAddress, uri)`. Standard and GenArt take a base URI, while Edition takes the complete URI. For a standalone instance, deploy with `disable = false` and initialize it in the same transaction.
+
+### Building a custom renderer
+Each renderer file exports an abstract base and a deployable contract. Inherit `StandardRenderingContractBase`, `EditionRenderingContractBase` or `GenArtRenderingContractBase` to define your own initializer. Only the deployable wrappers provide `initialize(address,string)`. Adding a different signature to a wrapper would leave both entry points available.
+
+For example, this renderer requires a suffix at initialization and appends it to each token's URI.
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+import {StandardRenderingContractBase} from "src/rendering-contracts/StandardRenderingContract.sol";
+
+contract SuffixRenderer is StandardRenderingContractBase {
+    string private _suffix;
+
+    constructor(bool disable) StandardRenderingContractBase(disable) {}
+
+    function initialize(address nft, string calldata baseUri, string calldata suffix) external initializer {
+        __StandardRenderingContract_init(nft, baseUri);
+        _suffix = suffix;
+    }
+
+    function _tokenURI(uint256 tokenId) internal view override returns (string memory) {
+        return string.concat(super._tokenURI(tokenId), _suffix);
+    }
+}
+```
+
+The base checks the NFT caller before invoking `_tokenURI`. If a child exposes new functions that call internal setters, those functions must check permissions themselves. For clones, deploy the implementation with `disable = true` and initialize each clone in the transaction that creates it.
+
+Each base stores its state in a distinct [ERC-7201 namespace](https://eips.ethereum.org/EIPS/eip-7201), leaving ordinary storage slots available to child contracts. The layout changed in 4.2.0. Use a fresh deployment for this version. Solidity code referencing custom error selectors should use the declaring base, for example `StandardRenderingContractBase.InvalidAddress.selector`.
+
 ## Interfaces (ERC-165)
 As of 4.2.0, new capabilities get their own small ERC-165 interfaces instead of extending `IERC721TL`:
 - `IERC721TL` (`src/erc-721/IERC721TL.sol`, `0xd294c531`) is frozen and must not change. ERC721TL and ERC7160TL keep reporting it.

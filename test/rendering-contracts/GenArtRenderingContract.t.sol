@@ -5,7 +5,10 @@ import "forge-std-1.14.0/Test.sol";
 import {Initializable} from "@openzeppelin-contracts-upgradeable-5.6.1/proxy/utils/Initializable.sol";
 import {Clones} from "@openzeppelin-contracts-5.6.1/proxy/Clones.sol";
 import {ERC721TL} from "src/erc-721/ERC721TL.sol";
-import {GenArtRenderingContract} from "src/rendering-contracts/GenArtRenderingContract.sol";
+import {
+    GenArtRenderingContract,
+    GenArtRenderingContractBase
+} from "src/rendering-contracts/GenArtRenderingContract.sol";
 import {IGenArtRenderingContract} from "src/interfaces/IGenArtRenderingContract.sol";
 import {IMutableMetadata} from "src/interfaces/IMutableMetadata.sol";
 
@@ -87,11 +90,11 @@ contract GenArtRenderingContractTest is Test {
         GenArtRenderingContract renderingContract = new GenArtRenderingContract(false);
 
         // fail on zero address
-        vm.expectRevert(GenArtRenderingContract.InvalidAddress.selector);
+        vm.expectRevert(GenArtRenderingContractBase.InvalidAddress.selector);
         renderingContract.initialize(address(0), BASE_URI);
 
         // fail on address without code
-        vm.expectRevert(GenArtRenderingContract.InvalidAddress.selector);
+        vm.expectRevert(GenArtRenderingContractBase.InvalidAddress.selector);
         renderingContract.initialize(address(42), BASE_URI);
     }
 
@@ -109,9 +112,10 @@ contract GenArtRenderingContractTest is Test {
         impl.initialize(address(nft), BASE_URI);
     }
 
-    function test_clone_works() public {
-        GenArtRenderingContract impl = new GenArtRenderingContract(true);
-        GenArtRenderingContract renderingContract = GenArtRenderingContract(Clones.clone(address(impl)));
+    /// @dev Use the same artifact ID and encoded constructor argument as the deployment script.
+    function test_clone_fromDeploymentArtifact() public {
+        address impl = deployCode("GenArtRenderingContract.sol:GenArtRenderingContract", abi.encode(true));
+        GenArtRenderingContract renderingContract = GenArtRenderingContract(Clones.clone(impl));
         renderingContract.initialize(address(nft), BASE_URI);
         nft.setRenderingContract(address(renderingContract));
 
@@ -135,7 +139,7 @@ contract GenArtRenderingContractTest is Test {
     function test_tokenURI_fails_when_not_called_by_nft_contract() public {
         GenArtRenderingContract renderingContract = _deploy(address(nft), BASE_URI);
 
-        vm.expectRevert(GenArtRenderingContract.NotNftContract.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotNftContract.selector);
         renderingContract.tokenURI(1);
     }
 
@@ -170,7 +174,7 @@ contract GenArtRenderingContractTest is Test {
     function test_setBaseUri_reverts_whenNotApproved() public {
         GenArtRenderingContract renderingContract = _deployActive();
 
-        vm.expectRevert(GenArtRenderingContract.NotApprovedSender.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotApprovedSender.selector);
         vm.prank(NOT_APPROVED);
         renderingContract.setBaseUri("ipfs://nope");
     }
@@ -214,7 +218,7 @@ contract GenArtRenderingContractTest is Test {
     function test_setScriptUri_reverts_whenNotApproved() public {
         GenArtRenderingContract renderingContract = _deployActive();
 
-        vm.expectRevert(GenArtRenderingContract.NotApprovedSender.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotApprovedSender.selector);
         vm.prank(NOT_APPROVED);
         renderingContract.setScriptUri("ipfs://nope");
     }
@@ -298,7 +302,7 @@ contract GenArtRenderingContractTest is Test {
     function test_setExtraParams_reverts_whenNotApproved() public {
         GenArtRenderingContract renderingContract = _deployActive();
 
-        vm.expectRevert(GenArtRenderingContract.NotApprovedSender.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotApprovedSender.selector);
         vm.prank(NOT_APPROVED);
         renderingContract.setExtraParams(1, _params("a", "1", "b", "2"));
     }
@@ -358,7 +362,7 @@ contract GenArtRenderingContractTest is Test {
     function test_setSeed_reverts_whenNotApproved() public {
         GenArtRenderingContract renderingContract = _deployActive();
 
-        vm.expectRevert(GenArtRenderingContract.NotApprovedSender.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotApprovedSender.selector);
         vm.prank(NOT_APPROVED);
         renderingContract.setSeed(1, IGenArtRenderingContract.Seed({enabled: true, seed: keccak256("x")}));
     }
@@ -392,7 +396,7 @@ contract GenArtRenderingContractTest is Test {
     function test_storeScriptChunk_reverts_whenNotApproved() public {
         GenArtRenderingContract renderingContract = _deploy(address(nft), BASE_URI);
 
-        vm.expectRevert(GenArtRenderingContract.NotApprovedSender.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotApprovedSender.selector);
         vm.prank(NOT_APPROVED);
         renderingContract.storeScriptChunk(1, 0, bytes("nope"));
     }
@@ -467,7 +471,7 @@ contract GenArtRenderingContractTest is Test {
     function test_setActiveScriptVersion_reverts_whenNotApproved() public {
         GenArtRenderingContract renderingContract = _deploy(address(nft), BASE_URI);
 
-        vm.expectRevert(GenArtRenderingContract.NotApprovedSender.selector);
+        vm.expectRevert(GenArtRenderingContractBase.NotApprovedSender.selector);
         vm.prank(NOT_APPROVED);
         renderingContract.setActiveScriptVersion(2);
     }
@@ -475,7 +479,7 @@ contract GenArtRenderingContractTest is Test {
     function test_setActiveScriptVersion_reverts_onZero() public {
         GenArtRenderingContract renderingContract = _deploy(address(nft), BASE_URI);
 
-        vm.expectRevert(GenArtRenderingContract.InvalidScriptVersion.selector);
+        vm.expectRevert(GenArtRenderingContractBase.InvalidScriptVersion.selector);
         renderingContract.setActiveScriptVersion(0);
     }
 

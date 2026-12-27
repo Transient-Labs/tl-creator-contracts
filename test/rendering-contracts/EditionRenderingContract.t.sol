@@ -5,7 +5,10 @@ import "forge-std-1.14.0/Test.sol";
 import {Initializable} from "@openzeppelin-contracts-upgradeable-5.6.1/proxy/utils/Initializable.sol";
 import {Clones} from "@openzeppelin-contracts-5.6.1/proxy/Clones.sol";
 import {ERC721TL} from "src/erc-721/ERC721TL.sol";
-import {EditionRenderingContract} from "src/rendering-contracts/EditionRenderingContract.sol";
+import {
+    EditionRenderingContract,
+    EditionRenderingContractBase
+} from "src/rendering-contracts/EditionRenderingContract.sol";
 
 contract EditionRenderingContractTest is Test {
     event UriSet(string uri);
@@ -43,11 +46,11 @@ contract EditionRenderingContractTest is Test {
         EditionRenderingContract renderingContract = new EditionRenderingContract(false);
 
         // fail on zero address
-        vm.expectRevert(EditionRenderingContract.InvalidAddress.selector);
+        vm.expectRevert(EditionRenderingContractBase.InvalidAddress.selector);
         renderingContract.initialize(address(0), "ipfs://example");
 
         // fail on address without code
-        vm.expectRevert(EditionRenderingContract.InvalidAddress.selector);
+        vm.expectRevert(EditionRenderingContractBase.InvalidAddress.selector);
         renderingContract.initialize(address(42), "ipfs://example");
     }
 
@@ -65,9 +68,10 @@ contract EditionRenderingContractTest is Test {
         impl.initialize(address(nft), "ipfs://example");
     }
 
-    function test_clone_works() public {
-        EditionRenderingContract impl = new EditionRenderingContract(true);
-        EditionRenderingContract renderingContract = EditionRenderingContract(Clones.clone(address(impl)));
+    /// @dev Use the same artifact ID and encoded constructor argument as the deployment script.
+    function test_clone_fromDeploymentArtifact() public {
+        address impl = deployCode("EditionRenderingContract.sol:EditionRenderingContract", abi.encode(true));
+        EditionRenderingContract renderingContract = EditionRenderingContract(Clones.clone(impl));
         renderingContract.initialize(address(nft), "ipfs://example");
         nft.setRenderingContract(address(renderingContract));
 
@@ -86,7 +90,7 @@ contract EditionRenderingContractTest is Test {
     function test_tokenURI_fails_when_not_called_by_nft_contract() public {
         EditionRenderingContract renderingContract = _deploy(address(nft), "ipfs://example");
 
-        vm.expectRevert(EditionRenderingContract.NotNftContract.selector);
+        vm.expectRevert(EditionRenderingContractBase.NotNftContract.selector);
         renderingContract.tokenURI(1);
     }
 
