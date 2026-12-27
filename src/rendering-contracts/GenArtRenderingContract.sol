@@ -266,12 +266,12 @@ abstract contract GenArtRenderingContractBase is Initializable, IGenArtRendering
 
     /// @notice Function to get the highest token id minted on the nft contract
     /// @dev Uses totalMinted (v4.2.0+) so burned tokens don't cause the last token ids to be skipped (#69).
-    ///      Falls back to totalSupply for older nft contracts without totalMinted.
+    ///      Falls back to a large upper bound for older nft contracts without totalMinted.
     function _totalMinted(ERC721TL nft) internal view virtual returns (uint256) {
         try nft.totalMinted() returns (uint256 minted) {
             return minted;
         } catch {
-            return nft.totalSupply();
+            return type(uint32).max;
         }
     }
 

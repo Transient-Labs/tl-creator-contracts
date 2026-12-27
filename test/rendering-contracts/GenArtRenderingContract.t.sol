@@ -535,12 +535,12 @@ contract GenArtRenderingContractTest is Test {
         renderingContract.setBaseUri("ipfs://newer-cid");
     }
 
-    /// @notice #69 - renderer still works with pre-4.2 nft contracts that lack totalMinted
-    function test_setBaseUri_legacyNft_fallsBackToTotalSupply() public {
+    /// @notice #69 - legacy contracts use a safe refresh bound because totalSupply can decrease after burns
+    function test_setBaseUri_legacyNft_usesSafeRefreshBound() public {
         LegacyNft legacy = new LegacyNft();
         GenArtRenderingContract renderingContract = _deploy(address(legacy), BASE_URI);
         renderingContract.setBaseUri("ipfs://new-cid");
-        assertEq(legacy.lastEnd(), 7);
+        assertEq(legacy.lastEnd(), type(uint32).max);
     }
 }
 
