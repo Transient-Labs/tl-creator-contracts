@@ -44,7 +44,7 @@ contract ERC721TL is
 
     /// @dev Struct defining a batch mint
     struct BatchMint {
-        address creator;
+        address recipient;
         uint256 fromTokenId;
         uint256 toTokenId;
         string baseUri;
@@ -544,13 +544,13 @@ contract ERC721TL is
         }
     }
 
-    /// @notice Function to get the creator (initial owner) of a token in a batch mint
+    /// @notice Returns the original recipient of a batch mint
     /// @dev Does not load the base uri string
     /// @param tokenId The token id to look up
-    /// @return The batch mint creator, or the zero address if the token isn't in a batch mint
+    /// @return The batch recipient, or the zero address for airdrops and tokens outside a batch
     function _getBatchOwner(uint256 tokenId) internal view returns (address) {
         (bool found, uint256 i) = _findBatchMint(tokenId);
-        return found ? _batchMints[i].creator : address(0);
+        return found ? _batchMints[i].recipient : address(0);
     }
 
     /// @notice Function to override { ERC721Upgradeable._ownerOf } to allow for batch minting

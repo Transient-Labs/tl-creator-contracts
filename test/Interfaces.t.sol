@@ -9,6 +9,7 @@ import {ERC1155TL} from "src/erc-1155/ERC1155TL.sol";
 import {IERC721TL} from "src/erc-721/IERC721TL.sol";
 import {IERC721TLSupply} from "src/erc-721/IERC721TLSupply.sol";
 import {IERC7160TL} from "src/erc-721/multi-metadata/IERC7160TL.sol";
+import {ISharedMetadata} from "src/erc-721/multi-metadata/ISharedMetadata.sol";
 import {IERC7160} from "src/interfaces/IERC7160.sol";
 import {IMutableMetadata} from "src/interfaces/IMutableMetadata.sol";
 
@@ -36,6 +37,7 @@ contract InterfacesTest is Test {
         assertEq(type(IERC721TL).interfaceId, bytes4(0xd294c531)); // frozen
         assertEq(type(IERC721TLSupply).interfaceId, bytes4(0x62b7a7e8));
         assertEq(type(IERC7160TL).interfaceId, bytes4(0x137a96a1));
+        assertEq(type(ISharedMetadata).interfaceId, bytes4(0x4b1f5561));
         assertEq(type(IERC7160).interfaceId, bytes4(0x06e1bc5b));
         assertEq(type(IMutableMetadata).interfaceId, bytes4(0x34081aa0));
     }
@@ -48,6 +50,7 @@ contract InterfacesTest is Test {
         assertTrue(erc721.supportsInterface(0x2464f17b)); // IStory
         assertTrue(erc721.supportsInterface(0x0d23ecb9)); // IStory (old)
         assertFalse(erc721.supportsInterface(type(IERC7160TL).interfaceId));
+        assertFalse(erc721.supportsInterface(type(ISharedMetadata).interfaceId));
         assertFalse(erc721.supportsInterface(type(IERC7160).interfaceId));
     }
 
@@ -55,6 +58,7 @@ contract InterfacesTest is Test {
         assertTrue(erc7160.supportsInterface(0xd294c531)); // IERC721TL (frozen)
         assertTrue(erc7160.supportsInterface(type(IERC721TLSupply).interfaceId));
         assertTrue(erc7160.supportsInterface(type(IERC7160TL).interfaceId));
+        assertTrue(erc7160.supportsInterface(type(ISharedMetadata).interfaceId));
         assertTrue(erc7160.supportsInterface(0x06e1bc5b)); // IERC7160
         assertTrue(erc7160.supportsInterface(0x2464f17b)); // IStory
         assertTrue(erc7160.supportsInterface(0x0d23ecb9)); // IStory (old)
@@ -70,6 +74,7 @@ contract InterfacesTest is Test {
         assertFalse(trace.supportsInterface(0xd294c531)); // IERC721TL
         assertFalse(trace.supportsInterface(type(IMutableMetadata).interfaceId));
         assertFalse(trace.supportsInterface(type(IERC7160TL).interfaceId));
+        assertFalse(trace.supportsInterface(type(ISharedMetadata).interfaceId));
     }
 
     function test_erc1155_interfaces_unchanged() public view {
@@ -78,6 +83,7 @@ contract InterfacesTest is Test {
         assertFalse(erc1155.supportsInterface(type(IERC721TLSupply).interfaceId));
         assertFalse(erc1155.supportsInterface(type(IMutableMetadata).interfaceId));
         assertFalse(erc1155.supportsInterface(type(IERC7160TL).interfaceId));
+        assertFalse(erc1155.supportsInterface(type(ISharedMetadata).interfaceId));
         assertFalse(erc1155.supportsInterface(0xd294c531)); // IERC721TL
     }
 
@@ -109,6 +115,13 @@ contract InterfacesTest is Test {
         assertEq(got.length, 3);
         assertEq(got[0], "uri");
         assertEq(got[1], "folder/0");
+        assertEq(got[2], "fixed");
+
+        ISharedMetadata shared = ISharedMetadata(address(erc7160));
+        shared.updateBaseUri(0, "updated");
+        assertEq(erc7160.tokenURI(1), "fixed");
+        (, got,) = erc7160.tokenURIs(1);
+        assertEq(got[1], "updated/0");
         assertEq(got[2], "fixed");
     }
 }

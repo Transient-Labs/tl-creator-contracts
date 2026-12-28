@@ -59,6 +59,12 @@ contract ERC7160TLGasTest is Test {
         _log("updateTokenUri gas", g);
     }
 
+    function test_gas_updateBaseUri_batchMint() public {
+        uint256 g = gasleft();
+        c.updateBaseUri(0, "ar://xBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789-_00002");
+        _log("updateBaseUri 1000 tokens gas", g);
+    }
+
     /// @dev pinning costs the same no matter how many uris a token has
     function test_gas_pinTokenURI() public {
         uint256 g = gasleft();
@@ -80,13 +86,14 @@ contract ERC7160TLGasTest is Test {
         _log("tokenURI at the addition limit, float gas", g);
     }
 
-    /// @dev has to stay well under the gas limit of an eth_call (commonly 50M)
+    /// @dev Reading 512 unmodified entries costs about 6.14M gas. A cold override lookup
+    ///      on every entry would add over 1M gas.
     function test_gas_tokenURIs_atLimit() public {
         uint256 g = gasleft();
         (, string[] memory uris,) = c.tokenURIs(1001);
         uint256 used = g - gasleft();
         emit log_named_uint("tokenURIs at the addition limit gas", used);
         assertEq(uris.length, c.MAX_ADDITIONAL_URIS() + 1);
-        assertLt(used, 25_000_000);
+        assertLt(used, 7_000_000);
     }
 }

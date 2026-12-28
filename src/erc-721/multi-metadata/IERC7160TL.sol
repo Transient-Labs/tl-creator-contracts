@@ -11,13 +11,15 @@ interface IERC7160TL {
     /// @notice Append a URI for each occurrence of a token ID, in array order.
     /// @dev The token at position i gets baseUri/i. IDs may repeat, and each occurrence counts
     ///      toward the limit of 512 additions per token. Exceeding the limit reverts the whole call.
+    /// @dev BaseUriAdded identifies the folder for subsequent updates through ISharedMetadata.
     /// @dev No trailing slash on the base uri
     /// @dev Must be called by contract owner, admin, or approved mint contract
     /// @param tokenIds Array of token ids that get metadata added to them
     /// @param baseUri The base uri of a folder of metadata; file names start at 0 and follow the order of `tokenIds`
     function addTokenUris(uint256[] calldata tokenIds, string calldata baseUri) external;
 
-    /// @notice Function to update one of a token's uris, for this token only
+    /// @notice Update one entry. Single-mint URIs at index 0 are replaced in place.
+    /// @dev Once updated individually, an entry ignores future folder changes. Call this function again to revise it.
     /// @dev Must be called by contract owner or admin
     /// @dev `newUri` is used as-is (no file name appended). Other tokens never change, even if they share the uri.
     /// @dev Updating a pinned entry changes its displayed URI and preserves the pin and index.

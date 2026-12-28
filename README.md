@@ -44,7 +44,18 @@ For example, `addTokenUris([7, 3, 7], "ar://folder")` adds `ar://folder/0` and `
 
 Each token has a mint URI at index 0 and up to 512 additional URIs in insertion order. Every occurrence of a token ID counts toward its limit. If any token exceeds the limit, the entire call reverts.
 
-Only the contract owner or an admin can call `updateTokenUri(tokenId, index, newUri)`. This replaces one entry with the exact URI supplied, including at index 0. Other entries stay unchanged, even when they came from the same folder. Updates remain available at the limit. A pin stays at its index and displays the corrected URI.
+#### Correcting metadata
+
+Each `batchMint`, `airdrop` and `addTokenUris` call creates a separate folder, even when two calls use the same URI. Save the zero-based `baseUriIndex` from the `BaseUriAdded(baseUriIndex, baseUri)` event. This index identifies a folder across the collection. A token's entry index identifies a position in its own `tokenURIs` list.
+
+Only the contract owner or an admin can make corrections. Pins keep their indices and corrections remain available at the 512-addition limit.
+
+- `updateBaseUri(baseUriIndex, newBaseUri)` replaces the folder and keeps each file number. Existing individual overrides take precedence. This emits `BaseUriUpdated` and a single ERC-4906 `BatchMetadataUpdate(1, totalMinted())` because a folder can cover nonconsecutive IDs.
+- `updateTokenUri(tokenId, index, newUri)` sets one entry to the exact nonempty URI supplied and emits `MetadataUpdate(tokenId)`. This works for the mint URI at index 0 and all added entries. **An individually edited entry stops following its folder permanently.** To revise it, call `updateTokenUri` again.
+
+For example, suppose the call with `[7, 3, 7]` above is the first addition for both tokens and emits folder index 5. After `updateTokenUri(7, 2, "ar://custom")` and `updateBaseUri(5, "ar://fixed")`, token 7's two additions resolve to `ar://fixed/0` and `ar://custom`. Token 3's addition resolves to `ar://fixed/1`.
+
+Use a fresh implementation for 4.2.0. The ERC7160TL batch and metadata storage layouts changed.
 
 ## Rendering Contracts
 Rendering contracts (`src/rendering-contracts/`) externalize `tokenURI` logic. When a creator contract has a rendering contract set, its `tokenURI(tokenId)` delegates to the renderer's `tokenURI(tokenId)`. All renderers implement `IRenderingContract` and advertise it via ERC-165, so backends/indexers can detect them by reading `renderingContract()` on the NFT. Like the creator contracts, they are deployable directly or as immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) clones — call `initialize(...)` after cloning.
@@ -109,6 +120,7 @@ As of 4.2.0, new capabilities get their own small ERC-165 interfaces instead of 
 - `IERC721TLSupply` (`src/erc-721/IERC721TLSupply.sol`, `0x62b7a7e8`): `totalSupply`, `totalMinted`, `totalBurned`. Reported by ERC721TL, ERC7160TL and TRACE.
 - `IMutableMetadata` (`src/interfaces/IMutableMetadata.sol`, `0x34081aa0`) gains `lockRenderingContract`, `renderingContractLocked`, the `RenderingContractLocked` event and the `RenderingContractIsLocked` error. ERC721TL reports the new id and the previous id `0xa5edeaad`, since it still implements everything in the previous version. Locking only freezes which rendering contract is used, not the renderer's own settings or `updateTokenUri`.
 - `IERC7160TL` (`src/erc-721/multi-metadata/IERC7160TL.sol`, `0x137a96a1`): the TL-specific ERC-7160 functions (`addTokenUris`, `updateTokenUri`, `setUnpinnedFloatState`). Reported by ERC7160TL only. The standard `IERC7160` (`0x06e1bc5b`) is unchanged.
+- `ISharedMetadata` (`src/erc-721/multi-metadata/ISharedMetadata.sol`, `0x4b1f5561`) exposes `updateBaseUri` on ERC7160TL.
 
 ## Proxy Deployments
 We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for creators to deploy contracts in a cheap and immutable way. Non-upgradeable [ERC-1967](https://eips.ethereum.org/EIPS/eip-1967) proxies can also be used. These contracts are not meant to be upgraded as changes may not be upgrade friendly (i.e. storage layout may break between versions).

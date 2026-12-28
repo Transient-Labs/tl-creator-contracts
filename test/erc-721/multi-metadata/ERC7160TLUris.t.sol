@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import "forge-std-1.14.0/Test.sol";
 import {Strings} from "@openzeppelin-contracts-5.6.1/utils/Strings.sol";
 import {ERC7160TL} from "src/erc-721/multi-metadata/ERC7160TL.sol";
+import {ISharedMetadata} from "src/erc-721/multi-metadata/ISharedMetadata.sol";
 import {OwnableAccessControlUpgradeable} from "src/lib/OwnableAccessControlUpgradeable.sol";
 
 /// @notice Ordered folder additions, per-token limits and individual URI corrections.
@@ -16,6 +17,7 @@ contract ERC7160TLUrisTest is Test {
     address constant COLLECTOR = address(0xC0);
 
     event MetadataUpdate(uint256 tokenId);
+    event BatchMetadataUpdate(uint256 fromTokenId, uint256 toTokenId);
     event TokenUriPinned(uint256 indexed tokenId, uint256 indexed index);
 
     function setUp() public {
@@ -29,6 +31,8 @@ contract ERC7160TLUrisTest is Test {
         // tokens 1..24: 1 and 2 minted with their own uri, 3..24 batch minted
         c.mint(COLLECTOR, "mint1");
         c.mint(COLLECTOR, "mint2");
+        vm.expectEmit(address(c));
+        emit ISharedMetadata.BaseUriAdded(0, "batch");
         c.batchMint(COLLECTOR, 22, "batch");
     }
 
@@ -169,6 +173,9 @@ contract ERC7160TLUrisTest is Test {
         _assertUris(2, _list("mint2"));
         assertEq(_uris(1).length, limit);
 
+        // The reverted addition did not consume a folder ID.
+        vm.expectEmit(address(c));
+        emit ISharedMetadata.BaseUriAdded(2, "last");
         vm.expectEmit(true, true, true, true, address(c));
         emit MetadataUpdate(1);
         c.addTokenUris(_ids(1), "last");
@@ -192,6 +199,10 @@ contract ERC7160TLUrisTest is Test {
         assertEq(uris[limit - 1], _f("a", limit - 2));
         assertEq(uris[limit], "corrected last");
         assertEq(c.tokenURI(1), uris[index]);
+        _updateFolder(2, "last replacement", 24);
+        assertEq(c.tokenURI(1), "corrected last");
+        _updateOne(1, limit, "edited again");
+        assertEq(c.tokenURI(1), "edited again");
         vm.expectRevert(full);
         c.addTokenUris(_ids(1), "still full");
     }
@@ -263,6 +274,8 @@ contract ERC7160TLUrisTest is Test {
             c.updateTokenUri(3, 0, "x");
             vm.expectRevert(notAllowed);
             c.updateTokenUri(3, 1, "x");
+            vm.expectRevert(notAllowed);
+            c.updateBaseUri(1, "x");
             vm.stopPrank();
         }
         vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
@@ -284,6 +297,128 @@ contract ERC7160TLUrisTest is Test {
         c.burn(3);
         vm.expectRevert(ERC7160TL.TokenDoesntExist.selector);
         c.updateTokenUri(3, 1, "x");
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // Shared folders and individual overrides
+    /////////////////////////////////////////////////////////////////////
+
+    function _updateFolder(uint256 folder, string memory uri, uint256 lastId) internal {
+        vm.expectEmit(address(c));
+        emit ISharedMetadata.BaseUriUpdated(folder, uri);
+        vm.expectEmit(address(c));
+        emit BatchMetadataUpdate(1, lastId);
+        c.updateBaseUri(folder, uri);
+    }
+
+    function test_sharedFolder_repeatedIdsAndSeparateCalls() public {
+        vm.expectEmit(address(c));
+        emit ISharedMetadata.BaseUriAdded(1, "same");
+        vm.prank(MINTER);
+        c.addTokenUris(_ids(4, 3, 4), "same");
+        vm.expectEmit(address(c));
+        emit ISharedMetadata.BaseUriAdded(2, "same");
+        c.addTokenUris(_ids(3), "same");
+        vm.prank(COLLECTOR);
+        c.pinTokenURI(4, 2);
+        c.setUnpinnedFloatState(true);
+
+        _updateOne(4, 2, "custom");
+        vm.startPrank(ADMIN);
+        _updateFolder(1, "corrected", 24);
+        _assertUris(4, _list("batch/1", "corrected/0", "custom"));
+        _assertUris(3, _list("batch/0", "corrected/1", "same/0"));
+        assertEq(c.tokenURI(4), "custom");
+        assertEq(c.tokenURI(3), "same/0");
+
+        // Even matching the current folder path exactly keeps the entry independent.
+        _updateOne(4, 2, "corrected/2");
+        vm.stopPrank();
+        _updateFolder(1, "latest", 24);
+        _assertUris(4, _list("batch/1", "latest/0", "corrected/2"));
+        assertEq(c.tokenURI(4), "corrected/2");
+        (uint256 index,, bool pinned) = c.tokenURIs(4);
+        assertTrue(pinned);
+        assertEq(index, 2);
+        _updateFolder(2, "second", 24);
+        assertEq(c.tokenURI(3), "second/0");
+    }
+
+    function test_sharedFolder_mintAndAirdropAfterBurn() public {
+        address[] memory recipients = new address[](2);
+        recipients[0] = COLLECTOR;
+        recipients[1] = ADMIN;
+        vm.expectEmit(address(c));
+        emit ISharedMetadata.BaseUriAdded(1, "batch");
+        c.airdrop(recipients, "batch");
+        vm.prank(COLLECTOR);
+        c.burn(3);
+
+        _updateOne(4, 0, "custom batch");
+        _updateOne(26, 0, "custom airdrop");
+        _updateFolder(0, "new batch", 26);
+        _updateFolder(1, "new airdrop", 26);
+        assertEq(c.tokenURI(4), "custom batch");
+        assertEq(c.tokenURI(24), "new batch/21");
+        assertEq(c.tokenURI(25), "new airdrop/0");
+        assertEq(c.tokenURI(26), "custom airdrop");
+        _updateOne(4, 0, "revised batch");
+        _updateOne(26, 0, "revised airdrop");
+        assertEq(c.tokenURI(4), "revised batch");
+        assertEq(c.tokenURI(26), "revised airdrop");
+        assertEq(c.ownerOf(4), COLLECTOR);
+        assertEq(c.ownerOf(26), ADMIN);
+    }
+
+    function test_updateTokenUri_emptyUriCannotRemoveOverride() public {
+        c.addTokenUris(_ids(4), "folder");
+        _updateOne(4, 0, "custom mint");
+        _updateOne(4, 1, "custom addition");
+        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        c.updateTokenUri(4, 0, "");
+        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        c.updateTokenUri(4, 1, "");
+        _updateFolder(0, "new batch", 24);
+        _updateFolder(1, "new folder", 24);
+        _assertUris(4, _list("custom mint", "custom addition"));
+    }
+
+    function testFuzz_singleMintBetweenBatches_replacesUriInPlace(string calldata uri) public {
+        vm.assume(bytes(uri).length != 0);
+        vm.prank(MINTER);
+        c.externalMint(COLLECTOR, "original");
+        c.batchMint(COLLECTOR, 2, "another batch");
+        _updateOne(25, 0, "first edit");
+        _updateOne(25, 0, uri);
+        assertEq(c.tokenURI(25), uri);
+        _assertUris(25, _list(uri));
+        assertEq(c.tokenURI(24), "batch/21");
+        assertEq(c.tokenURI(26), "another batch/0");
+    }
+
+    function testFuzz_sharedFolder_overrideSurvivesFolderUpdate(uint256 seed, string calldata replacement) public {
+        vm.assume(bytes(replacement).length != 0);
+        uint256 id = bound(seed, 1, 24);
+        c.addTokenUris(_ids(id, id), "folder");
+        uint256 index = bound(seed, 1, 2);
+        _updateOne(id, index, "first");
+        _updateOne(id, index, replacement);
+        _updateFolder(1, "changed", 24);
+        string[] memory expected = _list(_mintUri(id), "changed/0", "changed/1");
+        expected[index] = replacement;
+        _assertUris(id, expected);
+    }
+
+    function testFuzz_sharedFolder_errors(uint256 invalid) public {
+        invalid = bound(invalid, 2, type(uint256).max);
+        c.addTokenUris(_ids(1), "folder");
+        vm.expectRevert(ERC7160TL.InvalidBaseUriIndex.selector);
+        c.updateBaseUri(invalid, "x");
+        vm.expectRevert(ERC7160TL.EmptyTokenURI.selector);
+        c.updateBaseUri(1, "");
+        vm.expectRevert(ERC7160TL.InvalidTokenURIIndex.selector);
+        c.updateTokenUri(1, invalid, "x");
+        _assertUris(1, _list("mint1", "folder/0"));
     }
 
     /////////////////////////////////////////////////////////////////////
