@@ -63,7 +63,7 @@ CONTRACT_PATH = $(FOLDER)/$(CONTRACT_ID)
 # Run as `make deploy_(testnets/mainnets) FOLDER=src/erc-721 CONTRACT=ERC721TL`
 
 deploy_testnets: build
-	forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "$(CONTRACT_ID)" true
+	forge script --trezor --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "$(CONTRACT_ID)" true
 	sleep 60
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain sepolia --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain arbitrum-sepolia --watch --constructor-args ${CONSTRUCTOR_ARGS}
@@ -73,16 +73,16 @@ deploy_testnets: build
 	@bash print_and_clean.sh
 
 deploy_mainnets: build
-	forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "$(CONTRACT_ID)" false
+	forge script --trezor --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "$(CONTRACT_ID)" false
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain mainnet  --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain arbitrum --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain base --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --verifier blockscout --verifier-url https://shapescan.xyz/api  --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --verifier blockscout --verifier-url https://robinhoodchain.blockscout.com/api --watch --constructor-args ${CONSTRUCTOR_ARGS}
+# 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --verifier blockscout --verifier-url https://shapescan.xyz/api  --watch --constructor-args ${CONSTRUCTOR_ARGS}
+# 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --verifier blockscout --verifier-url https://robinhoodchain.blockscout.com/api --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	@bash print_and_clean.sh
 
 ########################################
 # Add to TLUniversalDeployer (testnet only)
 ########################################
 add_to_universal_deployer:
-	cast send --rpc-url $(CHAIN) --ledger 0x7c24805454F7972d36BEE9D139BD93423AA29f3f "addDeployableContract(string,(string,address))" 
+	cast send --rpc-url $(CHAIN) --trezor 0x7c24805454F7972d36BEE9D139BD93423AA29f3f "addDeployableContract(string,(string,address))"
