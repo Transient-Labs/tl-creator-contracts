@@ -62,16 +62,14 @@ CONTRACT_PATH = $(FOLDER)/$(CONTRACT_ID)
 
 # Run as `make deploy_(testnets/mainnets) FOLDER=src/erc-721 CONTRACT=ERC721TL`
 
-deploy_testnets deploy_mainnets: export BLOCKSCOUT_API_KEY := $(BLOCKSCOUT_API_KEY)
-
 deploy_testnets: build
 	forge script --disable-external-identification --trezor --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "$(CONTRACT_ID)" true
 	sleep 60
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain sepolia --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain arbitrum-sepolia --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain base-sepolia --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	@forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain 11011 --verifier blockscout --verifier-url "https://sepolia.shapescan.xyz/api" --verifier-api-key "$${BLOCKSCOUT_API_KEY}" --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	@forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain 46630 --verifier blockscout --verifier-url "https://explorer.testnet.chain.robinhood.com/api" --verifier-api-key "$${BLOCKSCOUT_API_KEY}" --watch --constructor-args ${CONSTRUCTOR_ARGS}
+	@forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain 11011 --verifier blockscout --verifier-url "https://sepolia.shapescan.xyz/api" --verifier-api-key "${BLOCKSCOUT_API_KEY}" --watch --constructor-args ${CONSTRUCTOR_ARGS}
+	@forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain 46630 --verifier blockscout --verifier-url "https://explorer.testnet.chain.robinhood.com/api" --verifier-api-key "${BLOCKSCOUT_API_KEY}" --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	@bash print_and_clean.sh
 
 deploy_mainnets: build
@@ -79,7 +77,7 @@ deploy_mainnets: build
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain mainnet --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain arbitrum --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain base --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	@forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain 360 --verifier blockscout --verifier-url "https://shapescan.xyz/api" --verifier-api-key "$${BLOCKSCOUT_API_KEY}" --watch --constructor-args ${CONSTRUCTOR_ARGS}
+	@forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain 360 --verifier blockscout --verifier-url "https://shapescan.xyz/api" --verifier-api-key "${BLOCKSCOUT_API_KEY}" --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	forge verify-contract $$(cat out.txt) $(CONTRACT_PATH) --chain robinhood --verifier etherscan --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	@bash print_and_clean.sh
 
