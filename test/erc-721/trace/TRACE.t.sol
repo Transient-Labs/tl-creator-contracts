@@ -10,6 +10,8 @@ import {OwnableAccessControlUpgradeable} from "src/lib/OwnableAccessControlUpgra
 import {TRACESigUtils} from "test/utils/TRACESigUtils.sol";
 import {Strings} from "@openzeppelin-contracts-5.6.1/utils/Strings.sol";
 import {MockERC20} from "../../utils/MockERC20.sol";
+import {MockNoReturnERC20, MockReturnFalseERC20} from "../../utils/MockNonStandardERC20.sol";
+import {SafeERC20} from "@openzeppelin-contracts-5.6.1/token/ERC20/utils/SafeERC20.sol";
 import {MockERC721} from "../../utils/MockERC721.sol";
 
 contract TRACETest is Test {
@@ -1365,5 +1367,43 @@ contract TRACETest is Test {
         assertEq(coin.balanceOf(address(trace)), 0);
         assertEq(coin.balanceOf(address(420)), 1000);
         assertEq(nft.ownerOf(1), address(420));
+    }
+
+    /// @notice withdrawERC20 works for tokens that return no value (USDT) and reverts on a false return
+    function test_withdrawERC20_nonStandardTokens() public {
+        MockNoReturnERC20 noReturnCoin = new MockNoReturnERC20(address(trace), 1000);
+        trace.withdrawERC20(address(noReturnCoin), 1000, address(420));
+        assertEq(noReturnCoin.balanceOf(address(trace)), 0);
+        assertEq(noReturnCoin.balanceOf(address(420)), 1000);
+
+        MockReturnFalseERC20 falseCoin = new MockReturnFalseERC20(address(trace), 1000);
+        vm.expectRevert(abi.encodeWithSelector(SafeERC20.SafeERC20FailedOperation.selector, address(falseCoin)));
+        trace.withdrawERC20(address(falseCoin), 1000, address(420));
+    }
+
+    /// @notice #69 - totalMinted / totalBurned
+    function test_totalMinted_totalBurned() public {
+        trace.mint(address(this), "uri");
+        trace.mint(address(this), "uri2");
+        assertEq(trace.totalMinted(), 2);
+        assertEq(trace.totalBurned(), 0);
+        assertEq(trace.totalSupply(), 2);
+    }
+
+    /// @notice #70 - binary searched airdrop batches
+    function test_airdropLookup_manyBatches() public {
+        address[] memory addresses = new address[](2);
+        addresses[0] = address(1);
+        addresses[1] = address(2);
+        for (uint256 b = 0; b < 10; b++) {
+            trace.airdrop(addresses, string(abi.encodePacked("air", vm.toString(b))));
+            trace.mint(address(this), "single");
+        }
+        for (uint256 b = 0; b < 10; b++) {
+            uint256 first = b * 3 + 1;
+            assertEq(trace.tokenURI(first), string(abi.encodePacked("air", vm.toString(b), "/0")));
+            assertEq(trace.tokenURI(first + 1), string(abi.encodePacked("air", vm.toString(b), "/1")));
+            assertEq(trace.tokenURI(first + 2), "single");
+        }
     }
 }

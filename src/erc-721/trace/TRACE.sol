@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {IERC4906} from "@openzeppelin-contracts-5.6.1/interfaces/IERC4906.sol";
 import {Strings} from "@openzeppelin-contracts-5.6.1/utils/Strings.sol";
 import {IERC20} from "@openzeppelin-contracts-5.6.1/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin-contracts-5.6.1/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin-contracts-5.6.1/utils/ReentrancyGuardTransient.sol";
 import {ECDSA} from "@openzeppelin-contracts-5.6.1/utils/cryptography/ECDSA.sol";
 import {
@@ -19,11 +20,12 @@ import {IStory} from "../../interfaces/IStory.sol";
 import {ITLNftDelegationRegistry} from "../../interfaces/ITLNftDelegationRegistry.sol";
 import {ITRACERSRegistry} from "../../interfaces/ITRACERSRegistry.sol";
 import {ITRACE} from "./ITRACE.sol";
+import {IERC721TLSupply} from "../IERC721TLSupply.sol";
 
 /// @title TRACE.sol
 /// @notice Sovereign T.R.A.C.E. Creator Contract allowing for digital Certificates of Authenticity backed by the blockchain
 /// @author mpeyfuss
-/// @custom:version 4.1.2
+/// @custom:version 4.2.0
 contract TRACE is
     ERC721Upgradeable,
     ReentrancyGuardTransient,
@@ -32,6 +34,7 @@ contract TRACE is
     EIP712Upgradeable,
     ICreatorBase,
     ITRACE,
+    IERC721TLSupply,
     IStory,
     IERC4906
 {
@@ -63,7 +66,7 @@ contract TRACE is
     // State Variables
     /////////////////////////////////////////////////////////////////////
 
-    string public constant VERSION = "4.1.2";
+    string public constant VERSION = "4.2.0";
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
     bytes32 public constant APPROVED_MINT_CONTRACT = keccak256("APPROVED_MINT_CONTRACT");
     ITRACERSRegistry public tracersRegistry;
@@ -144,8 +147,20 @@ contract TRACE is
     /////////////////////////////////////////////////////////////////////
 
     /// @inheritdoc ICreatorBase
-    function totalSupply() external view returns (uint256) {
+    function totalSupply() external view override(ICreatorBase, IERC721TLSupply) returns (uint256) {
         return _counter;
+    }
+
+    /// @notice Function to get the total number of tokens ever minted (including burned tokens)
+    /// @dev Token ids are sequential, so this is also the highest token id minted
+    function totalMinted() external view returns (uint256) {
+        return _counter;
+    }
+
+    /// @notice Function to get the total number of tokens burned
+    /// @dev TRACE tokens can't be burned, so this is always 0 (exposed for parity with other ERC-721 contracts)
+    function totalBurned() external pure returns (uint256) {
+        return 0;
     }
 
     /////////////////////////////////////////////////////////////////////
@@ -288,7 +303,7 @@ contract TRACE is
         if (!_exists(tokenId)) revert TokenDoesntExist();
         string memory uri = _tokenUris[tokenId];
         if (bytes(uri).length == 0) {
-            uri = _getBatchInfo(tokenId);
+            uri = _getBatchUri(tokenId);
         }
         return uri;
     }
@@ -379,8 +394,7 @@ contract TRACE is
 
     /// @inheritdoc ICreatorBase
     function withdrawERC20(address currency, uint256 amount, address recipient) external onlyRoleOrOwner(ADMIN_ROLE) {
-        // slither-disable-next-line unchecked-transfer
-        IERC20(currency).transfer(recipient, amount);
+        SafeERC20.safeTransfer(IERC20(currency), recipient, amount);
     }
 
     /// @inheritdoc ICreatorBase
@@ -403,29 +417,44 @@ contract TRACE is
                 || interfaceId == 0x49064906 // ERC-4906
                 || interfaceId == type(ICreatorBase).interfaceId || interfaceId == type(IStory).interfaceId
                 || interfaceId == 0x0d23ecb9 // previous story contract version that is still supported
-                || interfaceId == type(ITRACE).interfaceId);
+                || interfaceId == type(ITRACE).interfaceId || interfaceId == type(IERC721TLSupply).interfaceId);
     }
 
     /////////////////////////////////////////////////////////////////////
     // Internal Functions
     /////////////////////////////////////////////////////////////////////
 
-    /// @notice function to get batch mint info
-    /// @param tokenId token id to look up for batch mint info
-    /// @return string the uri for the tokenId
-    function _getBatchInfo(uint256 tokenId) internal view returns (string memory) {
-        uint256 i = 0;
-        for (i; i < _batchMints.length; i++) {
-            if (tokenId >= _batchMints[i].fromTokenId && tokenId <= _batchMints[i].toTokenId) {
-                break;
+    /// @notice Function to find the batch mint containing a token id (#70)
+    /// @dev Batch mints are pushed with increasing, non-overlapping token id ranges, so the array is sorted
+    ///      and can be binary searched. Uses a storage pointer so the base uri string is never loaded.
+    /// @param tokenId The token id to look up
+    /// @return found Whether the token id is in a batch mint
+    /// @return index The index of the batch mint in the batch mints array
+    function _findBatchMint(uint256 tokenId) internal view returns (bool found, uint256 index) {
+        uint256 low = 0;
+        uint256 high = _batchMints.length;
+        while (low < high) {
+            uint256 mid = (low + high) / 2;
+            BatchMint storage batch = _batchMints[mid];
+            if (tokenId < batch.fromTokenId) {
+                high = mid;
+            } else if (tokenId > batch.toTokenId) {
+                low = mid + 1;
+            } else {
+                return (true, mid);
             }
         }
-        if (i >= _batchMints.length) {
-            return "";
+    }
+
+    /// @notice Function to get the uri for a token in a batch mint
+    /// @param tokenId The token id to look up
+    /// @return uri The uri, or an empty string if the token isn't in a batch mint
+    function _getBatchUri(uint256 tokenId) internal view returns (string memory uri) {
+        (bool found, uint256 i) = _findBatchMint(tokenId);
+        if (found) {
+            BatchMint storage batch = _batchMints[i];
+            uri = string(abi.encodePacked(batch.baseUri, "/", (tokenId - batch.fromTokenId).toString()));
         }
-        string memory tokenUri =
-            string(abi.encodePacked(_batchMints[i].baseUri, "/", (tokenId - _batchMints[i].fromTokenId).toString()));
-        return tokenUri;
     }
 
     /// @notice Function to check if a token exists

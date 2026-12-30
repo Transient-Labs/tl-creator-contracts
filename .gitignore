@@ -18,3 +18,5 @@ out.txt
 dependencies/
 
 .venv/
+# Solidity auditor runs
+.solidity-auditor/

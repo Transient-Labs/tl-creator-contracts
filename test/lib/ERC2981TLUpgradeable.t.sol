@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {Math} from "@openzeppelin-contracts-5.6.1/utils/math/Math.sol";
 import "forge-std-1.14.0/Test.sol";
 import {MockERC2981TLUpgradeable} from "test/utils/MockERC2981TLUpgradeable.sol";
 import {ERC2981TLUpgradeable} from "src/lib/ERC2981TLUpgradeable.sol";
@@ -197,5 +198,23 @@ contract TestERC2981TLUpgradeable is Test {
 
         vm.expectRevert(ERC2981TLUpgradeable.MaxRoyaltyError.selector);
         mockContract.setTokenRoyalty(tokenId, tokenRecipient, invalidRoyalty);
+    }
+
+    /// @dev #71 - royalty math uses mulDiv so huge sale prices don't overflow
+    function test_royaltyInfo_noOverflow_mulDiv(uint256 tokenId, uint256 saleAmount, uint16 percentage) public {
+        mockContract = new MockERC2981TLUpgradeable();
+        uint256 perc = bound(uint256(percentage), 0, mockContract.MAX_ROYALTY());
+        mockContract.initialize(address(1), perc);
+        (address recipient, uint256 amount) = mockContract.royaltyInfo(tokenId, saleAmount);
+        assertEq(recipient, address(1));
+        assertEq(amount, Math.mulDiv(saleAmount, perc, 10_000));
+        assertLe(amount, saleAmount);
+    }
+
+    function test_royaltyInfo_maxUint() public {
+        mockContract = new MockERC2981TLUpgradeable();
+        mockContract.initialize(address(1), 1_000);
+        (, uint256 amount) = mockContract.royaltyInfo(1, type(uint256).max);
+        assertEq(amount, type(uint256).max / 10);
     }
 }
