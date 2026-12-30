@@ -132,6 +132,11 @@ We use immutable [ERC-1167](https://eips.ethereum.org/EIPS/eip-1167) proxies for
 
 Build and verify all contracts with solc 0.8.30 and the optimizer enabled at 6,900 runs, as configured in `foundry.toml`.
 
+## Explorer verification
+Both `make deploy_testnets` and `make deploy_mainnets` broadcast transactions and then run verification. Before deploying, configure the RPC URLs and explorer keys listed in `sample.env`. If you have an existing `.env`, rename `ETHERSCAN_KEY` to `ETHERSCAN_API_KEY` and add `BLOCKSCOUT_API_KEY`.
+
+Shape, Shape Sepolia and Robinhood testnet use Blockscout. Robinhood mainnet and all configured Ethereum, Arbitrum and Base networks use Etherscan V2.
+
 ## Building InitCode for the TL Universal Deployer
 1. Navigate the the contract type you want to deploy
 2. Look at the initialize function to see the function signature
